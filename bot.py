@@ -27,7 +27,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import (TelegramAPIError, TelegramBadRequest,
                                 TelegramForbiddenError, TelegramRetryAfter)
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, LinkPreviewOptions, Message,
                            ReplyParameters)
@@ -52,6 +52,7 @@ bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTM
 dp = Dispatcher()
 r = Router()
 NOPREV = LinkPreviewOptions(is_disabled=True)
+BOT_USERNAME = ""
 
 # ───────────────────────────── премиум-эмодзи ─────────────────────────────
 E = {
@@ -490,13 +491,26 @@ dp.callback_query.outer_middleware(Gate())
 
 
 @r.message(CommandStart())
-async def cmd_start(m: Message):
+async def cmd_start(m: Message, command: CommandObject):
     uid = m.from_user.id
     NICKWAIT.pop(uid, None)
     s = await safe(m.answer, main_text(), reply_markup=main_kb(), _uid=uid)  # /start-сообщение никогда не удаляется
     if s:
         menu_touch(uid, s.message_id)
-    if uid in NEW:  # новичку показываем активный созыв
+    arg = (command.args or "").strip()
+    if arg.startswith("ev_") and arg[3:].isdigit():  # ссылка-приглашение от админа
+        NEW.discard(uid)
+        eid = int(arg[3:])
+        ev = one("SELECT id FROM events WHERE id=? AND status='registration'", eid)
+        if not ev:
+            await send(uid, f"{ce('info')} Приём участников на это событие уже закрыт.")
+        elif one("SELECT 1 FROM ev_players WHERE event_id=? AND user_id=?", eid, uid):
+            await send(uid, f"{ce('check')} Вы уже участвуете в этом событии.")
+        else:
+            a = await send(uid, ann_text(eid), join_kb(eid))
+            if a:
+                q("INSERT INTO ev_msgs VALUES(?,?,?)", eid, uid, a.message_id)
+    elif uid in NEW:  # новичку показываем активный созыв
         NEW.discard(uid)
         ev = one("SELECT id FROM events WHERE status='registration'")
         if ev:
@@ -1273,6 +1287,8 @@ def ev_card(eid):
     if c.get("cond"):
         L.append(f"Условия: {h(c['cond'])}")
     st = ev["status"]
+    if st == "registration" and BOT_USERNAME:
+        L.append(f"🔗 Ссылка-приглашение:\n<code>https://t.me/{BOT_USERNAME}?start=ev_{eid}</code>")
     rows = []
     if st == "draft":
         if not isb:
@@ -2291,7 +2307,9 @@ async def main():
         for x in allr("SELECT user_id FROM ev_players WHERE event_id=?", ev["id"]):
             await send(x["user_id"], f"{ce('info')} Событие прервано из-за перезапуска бота.")
     asyncio.create_task(scheduler())
+    global BOT_USERNAME
     me = await bot.get_me()
+    BOT_USERNAME = me.username or ""
     log.info("Бот @%s запущен", me.username)
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
 
