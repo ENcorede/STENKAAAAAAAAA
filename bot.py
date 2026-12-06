@@ -1275,6 +1275,8 @@ def ev_card(eid):
     st = ev["status"]
     rows = []
     if st == "draft":
+        if not isb:
+            rows.append([btn("📥 Импорт вопросов от ИИ", f"a:ev:ei:{eid}")])
         rows += [[btn("🚀 Запустить (разослать созыв)", f"a:ev:go:{eid}")],
                  [btn("✏️ Редактировать", f"a:ev:ed:{eid}"), btn("Удалить", f"a:ev:del:{eid}", "trash", "danger")]]
     elif st == "registration":
@@ -1356,6 +1358,14 @@ async def admin_event_cb(aid, p):
         c = json.loads(ev["cfg"])
         steps = [s for s in steps_for(ev["type"]) if s["k"] == key]
         ASTATE[aid] = dict(kind="wiz", etype=ev["type"], eid=eid, i=0, cfg=c, single=key, steps=steps, qstage=None)
+        await wiz_show(aid)
+    elif op == "ei":
+        if ev["status"] != "draft" or ev["type"] != "quiz":
+            await edit_panel(aid, "Импорт доступен только для черновика викторины.", kb(back_row(f"a:ev:o:{eid}")))
+            return
+        c = json.loads(ev["cfg"])
+        c.setdefault("questions", [])
+        ASTATE[aid] = dict(kind="wiz", etype="quiz", eid=eid, i=0, cfg=c, single="questions", qstage="imp")
         await wiz_show(aid)
     elif op == "eq":
         c = json.loads(ev["cfg"])
@@ -1474,7 +1484,13 @@ async def qwiz_show(aid):
                     f"а ответ ИИ целиком отправьте мне:\n<code>{h(AI_PROMPT)}</code>")
         await edit_panel(aid, f"❓ <b>Вопрос {n}</b> (всего до {MAX_Q})\n\nОтправьте текст одного вопроса (до 300 символов) "
                               f"<b>или сразу список вопросов</b> в формате ниже.{hint}{es}",
-                         kb([btn("🤖 Промпт для ИИ", "a:wz:prompt")], cancel))
+                         kb([btn("📥 Импорт вопросов от ИИ", "a:wz:imp")], [btn("🤖 Промпт для ИИ", "a:wz:prompt")], cancel))
+    elif stage == "imp":
+        await edit_panel(aid, f"📥 <b>Импорт вопросов от ИИ</b> (сейчас: {len(qs)}, ещё можно: {MAX_Q - len(qs)})\n\n"
+                              f"1) Скопируйте промпт, подставьте тему и число вопросов, отправьте ИИ.\n"
+                              f"2) Ответ ИИ отправьте мне <b>текстом</b> или файлом <b>.txt</b>.\n\n"
+                              f"<code>{h(AI_PROMPT)}</code>{es}",
+                         kb([btn("К ручному вводу", "a:wz:q")], cancel))
     elif stage == "a":
         await edit_panel(aid, f"❓ <b>Вопрос {n}</b>\n\nОтправьте варианты ответов — каждый с новой строки (от 2 до 10, до 80 символов).{es}", kb(cancel))
     elif stage == "c":
@@ -1486,7 +1502,8 @@ async def qwiz_show(aid):
         row = [btn("✅ Готово", "a:wz:done")]
         if len(qs) < MAX_Q:
             row.insert(0, btn("➕ Ещё вопрос", "a:wz:more"))
-        await edit_panel(aid, f"✅ Вопрос добавлен. Всего вопросов: {len(qs)}.", kb(row, cancel))
+        await edit_panel(aid, f"✅ Добавлено. Всего вопросов: {len(qs)} из {MAX_Q}.",
+                         kb(row, [btn("📥 Импорт от ИИ", "a:wz:imp")], cancel))
 
 
 async def wiz_cb(aid, p):
@@ -1500,6 +1517,10 @@ async def wiz_cb(aid, p):
             st["tmp"]["c"] = j - 1
             st["cfg"]["questions"].append(st.pop("tmp"))
             st["qstage"] = "more"
+        elif op == "imp":
+            st["qstage"] = "imp"
+        elif op == "q":
+            st["qstage"] = "q"
         elif op == "prompt":
             st["showprompt"] = not st.get("showprompt")
         elif op == "more":
@@ -1523,7 +1544,7 @@ async def wiz_text(aid, txt):
     st = ASTATE[aid]
     if st.get("qstage"):
         stage = st["qstage"]
-        if stage == "q" and "правильный:" in txt.lower() and "вопрос:" in txt.lower():
+        if stage in ("q", "imp") and "правильный:" in txt.lower() and "вопрос:" in txt.lower():
             room = MAX_Q - len(st["cfg"]["questions"])
             lst, err = parse_quiz(txt, room)
             if err:
@@ -1531,6 +1552,8 @@ async def wiz_text(aid, txt):
             else:
                 st["cfg"]["questions"].extend(lst)
                 st["qstage"] = "more"
+        elif stage == "imp":
+            st["err"] = "Не вижу вопросов в нужном формате (строки «Вопрос:», «- вариант», «Правильный:»)."
         elif stage == "q":
             if not txt or len(txt) > 300:
                 st["err"] = "Вопрос должен быть от 1 до 300 символов."
@@ -1572,6 +1595,12 @@ async def admin_input(m: Message):
     st = ASTATE[aid]
     k = st["kind"]
     txt = (m.text or "").strip()
+    if k == "wiz" and st.get("qstage") == "imp" and m.document:
+        try:
+            f = await bot.get_file(m.document.file_id)
+            txt = (await bot.download_file(f.file_path)).read().decode("utf-8-sig").strip()
+        except Exception:
+            txt = ""
     if k == "bc":
         n = one("SELECT COUNT(*) c FROM users WHERE active=1 AND banned=0")["c"]
         ASTATE[aid] = dict(kind="bc_ok", src=(m.chat.id, m.message_id))
