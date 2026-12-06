@@ -968,6 +968,8 @@ def ev_card(eid):
     if c.get("cond"):
         L.append(f"Условия: {h(c['cond'])}")
     st = ev["status"]
+    if st == "registration" and not ev["private"] and BOT_USERNAME:
+        L.append(f"🔗 Ссылка-приглашение:\n<code>https://t.me/{BOT_USERNAME}?start=ev_{eid}</code>")
     rows = []
     if st == "draft":
         if ev["type"] == "quiz":
@@ -2026,6 +2028,7 @@ async def run_doors(g):
         g["phase"] = "resolve"
         rooms = make_rooms(alive)
         picked_items = {}
+        evk = {}
         for u in alive:
             p = P[u]
             if not p["alive"]:
@@ -2042,6 +2045,7 @@ async def run_doors(g):
                 continue
             if key in ("g_apple", "g_balm", "g_butterfly") or key in DOOR_KEYS_ITEMS:
                 picked_items[u] = key
+            evk[u] = key
             apply_outcome(g, u, key, rooms, picked_items)
         for u in alive:
             p = P[u]
@@ -2050,7 +2054,10 @@ async def run_doors(g):
             lines = g["logs"].get(u) or [f"{ce('empty')} Ничего не произошло"]
             hdr = f"{ce('heart')} Сердца: {hearts(p)}"
             text = NL.join(lines) + f"\n\n{hdr}"
-            await send_emoji_then(u, "empty" if not p["alive"] else "heart", text, None)
+            ek = evk.get(u)
+            if ek and ek != "empty":  # эмодзи только у события или предмета
+                await send(u, ce(ek[2:] if ek.startswith("g_") else ek))
+            await send(u, text)
         # мини-игры идут в комнате
         mg_players = [u for u in alive if P[u]["alive"] and P[u]["mg"]]
         g["phase"] = "room"
@@ -2076,8 +2083,7 @@ async def door_send(g, u, n, T):
     p = g["players"][u]
     p["deadline"] = time.time() + T
     p["door_mid"] = None
-    m = await send(u, ce("door"), None)
-    m = await send(u, turn_text(p, n, T), door_kb(g["eid"], p), _uid=u) if m else None
+    m = await send(u, turn_text(p, n, T), door_kb(g["eid"], p))
     if m:
         p["door_mid"] = m.message_id
 
