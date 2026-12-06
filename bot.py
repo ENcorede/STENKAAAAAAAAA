@@ -79,7 +79,7 @@ E = {
     "kill": ("5463274047771000031", "🏆"), "night": ("5226662903569989373", "🌙"),
     "double": ("5256047523620995497", "✨"), "boss": ("5228962845672096235", "👹"),
     "allbuff": ("5226928895189598791", "🎁"), "exec": ("5375312095346704820", "💀"),
-    "win": ("5463071033256848094", "🏆"),
+    "win": ("5463071033256848094", "🏆"), "lead": ("5870921681735781843", "🏆"),
     # викторина
     "quiz": ("5442772214657090246", "❓"), "dash": ("5253714716429151085", "➖"),
     "timer": ("5445301658336652166", "⏱"), "pts": ("5443095161838008266", "🏅"),
@@ -141,6 +141,11 @@ CREATE TABLE IF NOT EXISTS ev_msgs(event_id INTEGER, user_id INTEGER, msg_id INT
 CREATE INDEX IF NOT EXISTS i_evm ON ev_msgs(event_id);
 CREATE INDEX IF NOT EXISTS i_bcm ON bc_msgs(bc_id);
 """)
+for _c in ("bwins", "qwins"):
+    try:
+        con.execute(f"ALTER TABLE users ADD COLUMN {_c} INTEGER DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
 
 
 def q(sql, *a):
@@ -221,7 +226,8 @@ def ulink(uid):
 
 
 def posts_paused():
-    return kget("paused", "0") == "1" or EV_PAUSE
+    return (kget("paused", "0") == "1" or EV_PAUSE
+            or bool(one("SELECT 1 FROM events WHERE status='registration'")))
 
 
 def cooldown():
@@ -229,7 +235,9 @@ def cooldown():
 
 
 def qnum(i):
-    return ce(f"q{i}") if i <= 9 else ce("l10")
+    if i <= 9:
+        return ce(f"q{i}")
+    return ce("l10") if i == 10 else f"<b>{i}</b>"
 
 
 # ───────────────────────────── отправка с лимитами ─────────────────────────────
@@ -289,7 +297,11 @@ async def notify_admins(text, markup=None):
 # ───────────────────────────── состояния в памяти ─────────────────────────────
 PENDING = {}    # uid -> черновик поста (в БД не пишется)
 STATUS = {}     # uid -> id служебного сообщения
-NICKWAIT = {}   # uid -> (chat, msg_id) меню ника
+NICKWAIT = {}   # uid -> (chat, msg_id, ts) меню ника
+MENU = {}       # uid -> {msg_id: ts} живые меню
+NEW = set()     # новые пользователи, ещё не нажавшие /start
+MENU_TTL = 600
+NICK_TTL = 120
 ASTATE = {}     # admin -> состояние ввода
 PANEL = {}      # admin -> (chat, msg_id) сообщение панели
 REFRESH = {}    # post_id -> нужно ли ещё одно обновление
@@ -326,8 +338,34 @@ def main_text():
             f"{ce('frog')} После создания поста он появляется у всех в личных сообщениях")
 
 
+def menu_touch(uid, mid):
+    MENU.setdefault(uid, {})[mid] = time.time()
+
+
+def menu_alive(uid, mid):
+    t = MENU.get(uid, {}).get(mid)
+    return bool(t and time.time() - t < MENU_TTL)
+
+
+async def stale(cb):
+    await cb.answer("Меню устарело — нажмите /start", show_alert=True)
+    await safe(cb.message.edit_text, f"{ce('info')} Это меню устарело. Нажмите /start, чтобы открыть актуальное.",
+               reply_markup=None)
+
+
+def leaders_text():
+    def top(col):
+        rows = allr(f"SELECT nick, full_name, {col} w FROM users WHERE {col}>0 ORDER BY {col} DESC, id LIMIT 3")
+        if not rows:
+            return "Пока нет победителей"
+        return NL.join(f"{i}. {h(x['nick'] or x['full_name'])} — {x['w']} {pl(x['w'], 'победа', 'победы', 'побед')}"
+                       for i, x in enumerate(rows, 1))
+    return (f"{ce('lead')} <b>Лидеры</b>\n\n{ce('allbuff')} <b>По победам в бойнях</b>\n\n{top('bwins')}\n\n"
+            f"{ce('quiz')} <b>По победам в викторинах</b>\n\n{top('qwins')}")
+
+
 def main_kb():
-    return kb([btn("Уровень", "m:lvl", "crown")], [btn("Имя", "m:name", "rhino")],
+    return kb([btn("Лидеры", "m:lead", "lead")], [btn("Уровень", "m:lvl", "crown")], [btn("Имя", "m:name", "rhino")],
               [btn("Правила", "m:rules", "warn")])
 
 
@@ -418,6 +456,8 @@ class Gate(BaseMiddleware):
             if is_cb:
                 await event.answer()
             return
+        if U(u.id) is None:
+            NEW.add(u.id)
         touch(u)
         row = U(u.id)
         adm = u.id in ADMINS
@@ -451,20 +491,35 @@ dp.callback_query.outer_middleware(Gate())
 
 @r.message(CommandStart())
 async def cmd_start(m: Message):
-    NICKWAIT.pop(m.from_user.id, None)
-    await safe(m.answer, main_text(), reply_markup=main_kb(), _uid=m.from_user.id)  # /start-сообщение никогда не удаляется
+    uid = m.from_user.id
+    NICKWAIT.pop(uid, None)
+    s = await safe(m.answer, main_text(), reply_markup=main_kb(), _uid=uid)  # /start-сообщение никогда не удаляется
+    if s:
+        menu_touch(uid, s.message_id)
+    if uid in NEW:  # новичку показываем активный созыв
+        NEW.discard(uid)
+        ev = one("SELECT id FROM events WHERE status='registration'")
+        if ev:
+            a = await send(uid, ann_text(ev["id"]), join_kb(ev["id"]))
+            if a:
+                q("INSERT INTO ev_msgs VALUES(?,?,?)", ev["id"], uid, a.message_id)
 
 
 @r.callback_query(F.data.startswith("m:"))
 async def menu(cb: CallbackQuery):
     uid = cb.from_user.id
     act = cb.data[2:]
+    if not menu_alive(uid, cb.message.message_id):
+        return await stale(cb)
+    menu_touch(uid, cb.message.message_id)
     if act != "nick":
         NICKWAIT.pop(uid, None)
     row = U(uid)
     await cb.answer()
     if act == "main":
         await show(cb, main_text(), main_kb())
+    elif act == "lead":
+        await show(cb, leaders_text(), kb(back_row("m:main")))
     elif act == "lvl":
         await show(cb, lvl_text(row["posts"]), kb(back_row("m:main")))
     elif act == "rules":
@@ -472,12 +527,12 @@ async def menu(cb: CallbackQuery):
     elif act == "name":
         await show(cb, name_text(), name_kb(row))
     elif act == "nick":
-        NICKWAIT[uid] = (cb.message.chat.id, cb.message.message_id)
+        NICKWAIT[uid] = (cb.message.chat.id, cb.message.message_id, time.time())
         await show(cb, nick_text(row), nick_kb(row))
     elif act == "nickdel":
         q("UPDATE users SET nick=NULL, nick_l=NULL WHERE id=?", uid)
         row = U(uid)
-        NICKWAIT[uid] = (cb.message.chat.id, cb.message.message_id)
+        NICKWAIT[uid] = (cb.message.chat.id, cb.message.message_id, time.time())
         await show(cb, nick_text(row, f"{ce('check')} Ник удалён."), nick_kb(row))
 
 
@@ -497,6 +552,9 @@ async def get_birthdate(uid):
 async def toggles(cb: CallbackQuery):
     uid = cb.from_user.id
     col = {"name": "show_name", "user": "show_user", "bd": "show_bd"}[cb.data[2:]]
+    if not menu_alive(uid, cb.message.message_id):
+        return await stale(cb)
+    menu_touch(uid, cb.message.message_id)
     row = U(uid)
     new = 0 if row[col] else 1
     if new and col == "show_user" and not cb.from_user.username:
@@ -512,7 +570,7 @@ async def toggles(cb: CallbackQuery):
 
 async def nick_input(m: Message):
     uid = m.from_user.id
-    chat, mid = NICKWAIT[uid]
+    chat, mid, _ts = NICKWAIT[uid]
     t = (m.text or "").strip()
     err = None
     if not m.text:
@@ -531,6 +589,7 @@ async def nick_input(m: Message):
         q("UPDATE users SET nick=?, nick_l=? WHERE id=?", t, t.casefold(), uid)
         row = U(uid)
         note = f"{ce('check')} Ник сохранён."
+        NICKWAIT[uid] = (chat, mid, time.time())
     try:
         await bot.edit_message_text(nick_text(row, note), chat_id=chat, message_id=mid,
                                     reply_markup=nick_kb(row), link_preview_options=NOPREV)
@@ -546,7 +605,7 @@ FORBIDDEN_TEXT = (f"{ce('warn')} Пост содержит запрещённы�
 
 def post_block(uid):
     if posts_paused():
-        return f"{ce('info')} Публикация постов временно приостановлена администрацией."
+        return f"{ce('info')} Публикация постов временно приостановлена (идёт событие или решение администрации)."
     row = U(uid)
     now = time.time()
     if row["restricted_until"] > now:
@@ -559,6 +618,8 @@ def post_block(uid):
 
 async def post_input(m: Message):
     uid = m.from_user.id
+    MENU.pop(uid, None)  # любые открытые меню становятся неактивными
+    NICKWAIT.pop(uid, None)
     blk = post_block(uid)
     if blk:
         await say(uid, blk)
@@ -1171,7 +1232,7 @@ BATTLE_STEPS = [
     dict(k="min_level", t="int", p="Минимальный уровень для участия (1–10)", d=1, lo=1, hi=10),
     dict(k="max_players", t="int", p="Максимум участников. 0 — без лимита. При наборе лимита бойня стартует сразу", d=0, lo=0, hi=100000),
     dict(k="wait_min", t="int", p="Через сколько минут после запуска старт. 0 — не стартовать по времени (только по лимиту или вручную)", d=10, lo=0, hi=10080),
-    dict(k="interval", t="int", p="Время между раундами, секунд (5–300)", d=15, lo=5, hi=300),
+    dict(k="interval", t="int", p="Время между раундами, секунд (минимум 20, максимум 300)", d=20, lo=20, hi=300),
     dict(k="pause", t="bool", p="Остановить публикацию постов на время бойни?", d=True),
     dict(k="cond", t="opt", p="Дополнительные условия (текст для участников)"),
 ]
@@ -1217,7 +1278,8 @@ def ev_card(eid):
         rows += [[btn("🚀 Запустить (разослать созыв)", f"a:ev:go:{eid}")],
                  [btn("✏️ Редактировать", f"a:ev:ed:{eid}"), btn("Удалить", f"a:ev:del:{eid}", "trash", "danger")]]
     elif st == "registration":
-        rows += [[btn("▶️ Начать сейчас", f"a:ev:now:{eid}")], [btn("⛔ Отменить событие", f"a:ev:stop:{eid}")]]
+        rows += [[btn("📣 Доп. созыв", f"a:ev:re:{eid}")], [btn("▶️ Начать сейчас", f"a:ev:now:{eid}")],
+                 [btn("⛔ Отменить событие", f"a:ev:stop:{eid}")]]
     elif st == "running":
         rows += [[btn("⛔ Остановить", f"a:ev:stop:{eid}")]]
     else:
@@ -1268,6 +1330,10 @@ async def admin_event_cb(aid, p):
             await edit_panel(aid, res, kb(back_row("a:ev")))
         else:
             await show_event(aid, eid)
+    elif op == "re":
+        if ev["status"] == "registration":
+            asyncio.create_task(announce_event(eid, True))
+        await show_event(aid, eid)
     elif op == "now":
         asyncio.create_task(start_event(eid))
         await asyncio.sleep(0.5)
@@ -1353,6 +1419,46 @@ async def wiz_finish(aid):
     await show_event(aid, eid)
 
 
+MAX_Q = 20
+AI_PROMPT = (
+    "Составь викторину на тему: [ТЕМА]. Количество вопросов: [N] (не больше 20). "
+    "У каждого вопроса от 2 до 10 вариантов ответа и ровно один верный. Верный вариант ставь в случайное место, "
+    "не всегда первым. Вопрос — до 300 символов, вариант — до 80. "
+    "Выведи ТОЛЬКО список в точном формате ниже, без вступления, пояснений, markdown и нумерации вопросов. "
+    "Блоки разделяй пустой строкой.\n\n"
+    "Вопрос: текст вопроса\n- вариант 1\n- вариант 2\n- вариант 3\nПравильный: номер верного варианта (число)")
+
+
+def parse_quiz(txt, room):
+    """Разбор списка вопросов (формат из AI_PROMPT). Возвращает (вопросы, ошибка)."""
+    import re
+    out = []
+    for i, block in enumerate([b for b in re.split(r"\n\s*\n", txt.strip()) if b.strip()], 1):
+        qt, ans, c = None, [], None
+        for line in block.split(NL):
+            ln = line.strip()
+            low = ln.lower()
+            if low.startswith("вопрос:"):
+                qt = ln[7:].strip()
+            elif ln.startswith(("-", "•", "—")):
+                ans.append(ln[1:].strip())
+            elif low.startswith("правильный:"):
+                d = "".join(ch for ch in ln[11:] if ch.isdigit())
+                c = int(d) if d else None
+        if not qt or len(qt) > 300:
+            return None, f"Блок {i}: нет вопроса или он длиннее 300 символов."
+        if not (2 <= len(ans) <= 10) or any(not a or len(a) > 80 for a in ans):
+            return None, f"Блок {i}: нужно от 2 до 10 вариантов (каждый до 80 символов)."
+        if c is None or not (1 <= c <= len(ans)):
+            return None, f"Блок {i}: неверно указан номер правильного ответа."
+        out.append({"q": qt, "a": ans, "c": c - 1})
+    if not out:
+        return None, "Не нашла ни одного вопроса."
+    if len(out) > room:
+        out = out[:room]
+    return out, None
+
+
 async def qwiz_show(aid):
     st = ASTATE[aid]
     qs = st["cfg"].setdefault("questions", [])
@@ -1362,7 +1468,13 @@ async def qwiz_show(aid):
     es = f"\n\n⚠️ {err}" if err else ""
     n = len(qs) + 1
     if stage == "q":
-        await edit_panel(aid, f"❓ <b>Вопрос {n}</b> (макс. 9)\n\nОтправьте текст вопроса (до 300 символов).{es}", kb(cancel))
+        hint = ""
+        if not qs or st.get("showprompt"):
+            hint = (f"\n\n🤖 <b>Промпт для ИИ</b> (нажмите, чтобы скопировать). Подставьте тему и число вопросов, "
+                    f"а ответ ИИ целиком отправьте мне:\n<code>{h(AI_PROMPT)}</code>")
+        await edit_panel(aid, f"❓ <b>Вопрос {n}</b> (всего до {MAX_Q})\n\nОтправьте текст одного вопроса (до 300 символов) "
+                              f"<b>или сразу список вопросов</b> в формате ниже.{hint}{es}",
+                         kb([btn("🤖 Промпт для ИИ", "a:wz:prompt")], cancel))
     elif stage == "a":
         await edit_panel(aid, f"❓ <b>Вопрос {n}</b>\n\nОтправьте варианты ответов — каждый с новой строки (от 2 до 10, до 80 символов).{es}", kb(cancel))
     elif stage == "c":
@@ -1372,7 +1484,7 @@ async def qwiz_show(aid):
         await edit_panel(aid, f"❓ <b>Вопрос {n}</b>\n\nКакой вариант правильный? Нажмите номер.{es}", kb(*rows, cancel))
     elif stage == "more":
         row = [btn("✅ Готово", "a:wz:done")]
-        if len(qs) < 9:
+        if len(qs) < MAX_Q:
             row.insert(0, btn("➕ Ещё вопрос", "a:wz:more"))
         await edit_panel(aid, f"✅ Вопрос добавлен. Всего вопросов: {len(qs)}.", kb(row, cancel))
 
@@ -1388,6 +1500,8 @@ async def wiz_cb(aid, p):
             st["tmp"]["c"] = j - 1
             st["cfg"]["questions"].append(st.pop("tmp"))
             st["qstage"] = "more"
+        elif op == "prompt":
+            st["showprompt"] = not st.get("showprompt")
         elif op == "more":
             st["qstage"] = "q"
         elif op == "done":
@@ -1409,7 +1523,15 @@ async def wiz_text(aid, txt):
     st = ASTATE[aid]
     if st.get("qstage"):
         stage = st["qstage"]
-        if stage == "q":
+        if stage == "q" and "правильный:" in txt.lower() and "вопрос:" in txt.lower():
+            room = MAX_Q - len(st["cfg"]["questions"])
+            lst, err = parse_quiz(txt, room)
+            if err:
+                st["err"] = err
+            else:
+                st["cfg"]["questions"].extend(lst)
+                st["qstage"] = "more"
+        elif stage == "q":
             if not txt or len(txt) > 300:
                 st["err"] = "Вопрос должен быть от 1 до 300 символов."
             else:
@@ -1555,8 +1677,12 @@ async def launch_event(eid):
     return None
 
 
-async def announce_event(eid):
-    ids = [x["id"] for x in allr("SELECT id FROM users WHERE active=1 AND banned=0")]
+async def announce_event(eid, only_new=False):
+    if only_new:
+        ids = [x["id"] for x in allr("SELECT id FROM users WHERE active=1 AND banned=0 AND id NOT IN "
+                                     "(SELECT user_id FROM ev_players WHERE event_id=?)", eid)]
+    else:
+        ids = [x["id"] for x in allr("SELECT id FROM users WHERE active=1 AND banned=0")]
     text = ann_text(eid)
     for i in range(0, len(ids), 30):
         res = await asyncio.gather(*[send(u, text, join_kb(eid)) for u in ids[i:i + 30]], return_exceptions=True)
@@ -1619,9 +1745,7 @@ async def delayed_start(eid):
 
 
 def display_name(row):
-    if row["show_user"] and row["username"]:
-        return "@" + row["username"]
-    return row["nick"] or row["full_name"] or str(row["id"])
+    return row["nick"] or "Игрок"
 
 
 async def start_event(eid):
@@ -1717,8 +1841,9 @@ def buff_lines(keys):
 async def run_battle(st):
     P = st["players"]
     c = st["cfg"]
+    iv = max(20, int(c["interval"]))
     intro = (f"{ce('sword')} <b>Великая бойня началась!</b>\n\nУчастников: {ce('user')} {len(P)}\n\n"
-             f"Раунд проходит раз в {c['interval']} сек. Публикация постов и меню недоступны, пока вы в игре. "
+             f"Раунд проходит раз в {iv} сек. Публикация постов и меню недоступны, пока вы в игре. "
              f"Выйти можно кнопкой ниже.")
     await asyncio.gather(*[send(u, intro, exit_kb()) for u in P], return_exceptions=True)
     await asyncio.sleep(5)
@@ -1729,7 +1854,7 @@ async def run_battle(st):
         await battle_round(st)
         if sum(1 for p in P.values() if p["alive"]) <= 1:
             break
-        await asyncio.sleep(c["interval"])
+        await asyncio.sleep(iv)
     await finish_battle(st)
 
 
@@ -1790,7 +1915,16 @@ async def battle_round(st):
         k -= k % 2
         grp = random.sample(alive, k)
         t1, t2 = grp[:k // 2], grp[k // 2:]
-        surv = [random.choice(t1), random.choice(t2)]
+        surv = []
+        for team in (t1, t2):
+            bl = [u for u in team if "blessing" in P[u]["buffs"]]
+            if bl:
+                s_ = random.choice(bl)
+                P[s_]["buffs"].discard("blessing")
+                extra[s_] = f"{ce('b_bless')} Благословение спасло вас этой ночью"
+            else:
+                s_ = random.choice(team)
+            surv.append(s_)
         dead = [u for u in grp if u not in surv]
         for u in dead:
             kill(u)
@@ -1798,12 +1932,18 @@ async def battle_round(st):
         head = (f"{ce('boss')} <b>Настала ночь Грагха!</b> Бойня {k // 2}×{k // 2}.\n"
                 f"Погибли: {', '.join(nm(u) for u in dead)}\nВыжили: {', '.join(nm(u) for u in surv)}")
     elif evt == "exec":
-        victims = random.sample(alive, n // 2)
+        victims = []
+        for u in random.sample(alive, n // 2):
+            if "blessing" in P[u]["buffs"]:
+                P[u]["buffs"].discard("blessing")
+                extra[u] = f"{ce('b_bless')} Благословение спасло вас этой ночью"
+            else:
+                victims.append(u)
         for u in victims:
             kill(u)
             died[u] = f"{ce('grave')} Ночь ужасов забрала вас. Вы выбыли из игры"
         head = (f"{ce('exec')} <b>Ночь ужасов и кошмаров.</b> Половина участников умирает.\n"
-                f"Умерли: {', '.join(nm(u) for u in victims)}")
+                f"Умерли: {', '.join(nm(u) for u in victims) or 'никто'}")
     else:  # обычная дуэль
         a, b = random.sample(alive, 2)
         pa, pb = P[a], P[b]
@@ -1850,7 +1990,8 @@ async def battle_round(st):
         base = f"{ce('circle')} <b>Вы выжили!</b>\n\n{line}\n\nОсталось игроков: {ce('user')} {cnt}"
         head = base
         if win in alive_ids() and not revived:
-            per[win] = f"{ce('kill')} Похоже ты убил {nm(lose)}! Так держать!\n\n" + base
+            per[win] = (f"{ce('circle')} <b>Вы выжили!</b>\n\n{ce('kill')} Похоже ты убил {nm(lose)}! Так держать!"
+                        f"\n\nОсталось игроков: {ce('user')} {cnt}")
         for u in (a, b):
             if got[u] and P[u]["alive"]:
                 extra[u] = buff_lines(got[u])
@@ -1876,6 +2017,7 @@ async def finish_battle(st):
         await notify_admins(f"{E['sword'][1]} Бойня #{eid} завершилась без победителя.")
         return
     w = alive[0]
+    q("UPDATE users SET bwins=bwins+1 WHERE id=?", w)
     wname = h(P[w]["name"])
     done = f"{ce('sword')} <b>Великая бойня завершена!</b>\n\nПобедитель: {wname}"
     await asyncio.gather(*[send(u, done) for u in P if u != w], return_exceptions=True)
@@ -2012,6 +2154,8 @@ async def finish_quiz(st):
     CUR = None
     EV_PAUSE = False
     rank = sorted(P.items(), key=lambda kv_: -kv_[1]["score"])
+    if rank and rank[0][1]["score"] > 0:
+        q("UPDATE users SET qwins=qwins+1 WHERE id=?", rank[0][0])
     top = rank[:10]
     body = NL.join(f"{qnum(i + 1)} {h(p['name'])} {ce('dash')} {p['score']} {ce('pts')}" for i, (_, p) in enumerate(top))
     base = f"{ce('quiz')} <b>Викторина завершена!</b>\n\n{body}"
@@ -2071,6 +2215,10 @@ async def scheduler():
                     if ANN_COUNT.get(ev["id"]) != cnt:
                         ANN_COUNT[ev["id"]] = cnt
                         asyncio.create_task(update_ann(ev["id"]))
+            for _u in list(MENU):
+                MENU[_u] = {k: v for k, v in MENU[_u].items() if now - v < MENU_TTL}
+                if not MENU[_u]:
+                    MENU.pop(_u, None)
             if now - last_clean > 3600:
                 last_clean = now
                 cut = now - POST_TTL
@@ -2087,7 +2235,10 @@ async def on_message(m: Message):
     if uid in ASTATE and uid in ADMINS:
         return await admin_input(m)
     if uid in NICKWAIT:
-        return await nick_input(m)
+        if time.time() - NICKWAIT[uid][2] > NICK_TTL or not m.text:
+            NICKWAIT.pop(uid, None)
+        else:
+            return await nick_input(m)
     if m.text and m.text.startswith("/"):
         return
     await post_input(m)
