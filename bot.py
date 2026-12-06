@@ -501,9 +501,12 @@ async def cmd_start(m: Message, command: CommandObject):
     if arg.startswith("ev_") and arg[3:].isdigit():  # ссылка-приглашение от админа
         NEW.discard(uid)
         eid = int(arg[3:])
-        ev = one("SELECT id FROM events WHERE id=? AND status='registration'", eid)
-        if not ev:
-            await send(uid, f"{ce('info')} Приём участников на это событие уже закрыт.")
+        ev = one("SELECT id, status FROM events WHERE id=?", eid)
+        if not ev or ev["status"] != "registration":
+            why = {"draft": "событие ещё не запущено администратором", "running": "событие уже идёт",
+                   "finished": "событие уже завершено", "cancelled": "событие отменено",
+                   "aborted": "событие было прервано"}.get(ev["status"] if ev else "", "такого события нет")
+            await send(uid, f"{ce('info')} Сейчас нельзя вступить: {why}.")
         elif one("SELECT 1 FROM ev_players WHERE event_id=? AND user_id=?", eid, uid):
             await send(uid, f"{ce('check')} Вы уже участвуете в этом событии.")
         else:
@@ -1793,7 +1796,7 @@ def display_name(row):
     return row["nick"] or "Игрок"
 
 
-async def start_event(eid):
+async def start_event(eid, auto=False):
     global CUR, EV_PAUSE
     if CUR:
         return
@@ -1804,11 +1807,14 @@ async def start_event(eid):
     ids = [x["user_id"] for x in allr("SELECT user_id FROM ev_players WHERE event_id=?", eid)]
     need = 2 if ev["type"] == "battle" else 1
     if len(ids) < need:
-        q("UPDATE events SET status='cancelled' WHERE id=?", eid)
-        asyncio.create_task(close_ann(eid, f"{E['info'][1]} Событие отменено: недостаточно участников."))
-        for u in ids:
-            await send(u, f"{ce('info')} Событие отменено: недостаточно участников.")
-        await notify_admins(f"ℹ️ Событие #{eid} отменено: недостаточно участников.")
+        if auto:  # время вышло, а людей мало — переносим, а не отменяем
+            c["start_at"] = time.time() + max(5, int(c.get("wait_min") or 5)) * 60
+            q("UPDATE events SET cfg=? WHERE id=?", json.dumps(c, ensure_ascii=False), eid)
+            await notify_admins(f"ℹ️ Событие #{eid}: участников меньше {need}, старт перенесён "
+                                f"на {fmt_dur(max(5, int(c.get('wait_min') or 5)) * 60)}. Регистрация продолжается; "
+                                f"отменить можно в карточке события.")
+        else:
+            await notify_admins(f"ℹ️ Событие #{eid}: нужно минимум {need} участн., регистрация продолжается.")
         return
     q("UPDATE events SET status='running' WHERE id=?", eid)
     players = {}
@@ -2253,7 +2259,7 @@ async def scheduler():
             if ev and CUR is None:
                 c = json.loads(ev["cfg"])
                 if c.get("start_at") and now >= c["start_at"]:
-                    await start_event(ev["id"])
+                    await start_event(ev["id"], True)
                 elif now - last >= 10:
                     last = now
                     cnt = one("SELECT COUNT(*) c FROM ev_players WHERE event_id=?", ev["id"])["c"]
