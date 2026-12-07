@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Stenka — бот с играми: Великая бойня, викторина, Бесконечные двери.
-Посты удалены. Уровни считаются по победам в играх.
+Stenka — бот с играми: Викторина и «Бесконечные двери».
+Посты удалены. Уровни считаются по победам в играх, лидерборд живёт в сезонах.
 Приватные игры создаются для чатов (администраторы чата), команда /gameStenka в группе.
 
 Запуск:
@@ -40,15 +40,17 @@ ADMINS = {6977407005, 5068550043}
 DB_PATH = os.getenv("DB_PATH", "stenka.db")
 BTN_ICONS = os.getenv("BTN_ICONS", "1") == "1"
 NICK_MAX = 16
-LEVELS = [0, 1, 3, 5, 8, 12, 17, 23, 30, 40]   # пороги по общему числу побед в играх
+LEVELS = [0, 3, 8, 15, 25, 40, 60, 85, 115, 150]  # пороги по общему числу побед
 NL = "\n"
 MENU_TTL = 600
 NICK_TTL = 120
-ROOM_T = 15                                     # время «в комнате» в дверях, сек
-GAME_TYPES = [("battle", "Великая бойня", "sword"), ("quiz", "Викторина", "quiz"),
-              ("doors", "Бесконечные двери", "game")]
-GAME_NAME = {"battle": "Великая бойня", "quiz": "Викторина", "doors": "Бесконечные двери"}
-WIN_COL = {"battle": "bwins", "quiz": "qwins", "doors": "dwins"}
+ROOM_T = 15                                       # время «в комнате», сек
+PAGE = 6
+GAME_TYPES = [("quiz", "Викторина", "quiz"), ("doors", "Бесконечные двери", "dkey")]
+GAME_NAME = {"quiz": "Викторина", "doors": "Бесконечные двери"}
+WIN_COL = {"quiz": "qwins", "doors": "dwins"}
+SEASON_DAYS = [(7, "1 неделя"), (14, "2 недели"), (30, "1 месяц"), (90, "3 месяца"),
+               (180, "6 месяцев"), (365, "1 год")]
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("stenka")
@@ -62,39 +64,32 @@ BOT_USERNAME = ""
 # ───────────────────────────── эмодзи ─────────────────────────────
 # (custom_emoji_id или None, запасной символ)
 E = {
-    "sword": ("5454014806950429357", "⚔️"), "info": ("6028435952299413210", "ℹ️"),
-    "back": ("5362072935966195148", "◀️"), "trash": ("6039522349517115015", "🗑"),
-    "l1": ("5794164805065514131", "1⃣"), "l2": ("5794085322400733645", "2⃣"),
-    "l3": ("5794280000383358988", "3⃣"), "l4": ("5794241397217304511", "4⃣"),
-    "l5": ("5793985348446984682", "5⃣"), "l6": ("5794324702402976226", "6⃣"),
-    "l7": ("5793942849745591465", "7⃣"), "l8": ("5793926687783655907", "8⃣"),
-    "l9": ("5793979472931723221", "9️⃣"), "l10": ("5794375786743995258", "🔟"),
-    "warn": ("5355133243773435190", "⚠️"), "brick": ("5233558825751064616", "🧱"),
-    "check": ("5938252440926163756", "✅"), "cross": ("5985346521103604145", "❌"),
-    "user": ("5904630315946611415", "👤"), "crown": ("5805553606635559688", "👑"),
-    "up": ("6041720006973067267", "👍🏻"), "lead": ("5870921681735781843", "🏆"),
-    "win": ("5463071033256848094", "🏆"), "game": ("5330100898767054648", "🎮"),
-    "lock": (None, "🔒"), "rhino": (None, "🦏"),
-    # бойня
-    "circle": ("5465465194056525619", "⭕"), "gun": ("5454177848203951217", "🔫"),
-    "grave": ("5463186335948878489", "🪦"), "clover": ("5453870826761765894", "☘️"),
-    "b_rev": ("5453958478454341679", "✨"), "b_bomb": ("5226813248900187912", "💣"),
-    "b_bless": ("5226893221191237996", "🙏"), "b_armor": ("5454168390685965478", "🛡"),
-    "kill": ("5463274047771000031", "🏆"), "night": ("5226662903569989373", "🌙"),
-    "double": ("5256047523620995497", "✨"), "boss": ("5228962845672096235", "👹"),
-    "allbuff": ("5226928895189598791", "🎁"), "exec": ("5375312095346704820", "💀"),
-    # викторина
-    "quiz": ("5442772214657090246", "❓"), "dash": ("5253714716429151085", "➖"),
-    "timer": ("5445301658336652166", "⏱"), "pts": ("5443095161838008266", "🏅"),
+    "info": ("5240048551400090469", "ℹ️"), "back": ("5362072935966195148", "◀️"),
+    "trash": ("5240071516590220464", "🗑"), "check": ("5239965044350952855", "✅"),
+    "cross": ("5238018968899331534", "❌"), "brick": ("5237840736346484830", "🧱"),
+    "user": ("5238043596241809231", "👤"), "crown": ("5238029646188030781", "👑"),
+    "game": ("5238094581798577545", "🏰"), "castle": ("5238094581798577545", "🏰"),
+    "board": ("5238016550832743816", "📊"), "quiz": ("5237991038727006423", "❓"),
+    "dkey": ("5237972918259986712", "🔑"), "lead": ("5238016550832743816", "📊"),
+    "warn": ("5355133243773435190", "⚠️"), "lock": (None, "🔒"), "season": (None, "🏁"),
+    "up": ("6041720006973067267", "👍🏻"), "sword": ("5454014806950429357", "⚔️"),
+    "dash": ("5253714716429151085", "➖"), "timer": ("5445301658336652166", "⏱"),
+    "pts": ("5443095161838008266", "🏅"),
+    "l1": ("5240187764175057196", "1⃣"), "l2": ("5237925656439861668", "2⃣"),
+    "l3": ("5240272469520066519", "3⃣"), "l4": ("5238183002290303551", "4⃣"),
+    "l5": ("5237971367776789507", "5⃣"), "l6": ("5237918501024347705", "6⃣"),
+    "l7": ("5238110129580188937", "7⃣"), "l8": ("5237800552632462003", "8⃣"),
+    "l9": ("5237930784630812005", "9️⃣"), "l10": ("5238034443666499405", "🔟"),
     "q1": ("5440788313428486222", "1️⃣"), "q2": ("5440694863530061361", "2️⃣"),
     "q3": ("5440786062865626171", "3️⃣"), "q4": ("5440598334140083637", "4️⃣"),
     "q5": ("5440668483840929879", "5️⃣"), "q6": ("5440430306429530298", "6️⃣"),
     "q7": ("5440611356480926409", "7️⃣"), "q8": ("5440437766787721521", "8️⃣"),
     "q9": ("5440367741640928800", "9️⃣"),
-    # двери
+    # двери и ресурсы
     "door": ("5235742292635070162", "🚪"), "gdoor": ("5235966309539307880", "🚪"),
     "turn": ("5451732530048802485", "⏳"), "empty": ("5445388468215619925", "🌫"),
-    "heart": ("5474641782526464476", "❤️"),
+    "heart": ("5202186967281862402", "❤️"), "key": ("5274201856459969239", "🔑"),
+    # события
     "rat": ("5283220982838864517", "🐀"), "gas": ("5442711762992378909", "☠️"),
     "dark": ("5465643984955120548", "🌑"), "potion": ("5293998404404272267", "🧪"),
     "khark": ("5294421033481167772", "🧪"), "poison": ("5411512278740640309", "☠️"),
@@ -110,7 +105,20 @@ E = {
     "mines": ("5465265370703080100", "💣"), "shield": ("5226928895189598791", "🛡"),
     "revenge": ("5375312095346704820", "💀"), "armor_d": ("5373173798633752502", "🛡"),
     "instant": ("5463186335948878489", "🪦"), "victory": ("5373304760776541441", "🏆"),
+    "wand": ("5247250550130486334", "🪄"), "doll": ("5251309865455870989", "🧸"),
+    "ring": ("5445149053853637789", "💍"), "totem_im": ("5199480046963669703", "🔰"),
+    "book": ("5226512880362332956", "📕"), "antidote": ("5294456518500966007", "🧪"),
+    "vurd": ("5418142784827732879", "👹"), "gunt": ("5418365775234772273", "🪨"),
+    "varl": ("5417919725701214863", "✨"), "kirt": ("5417922603329301325", "🌪"),
+    "ist": ("5417960897257711131", "🌌"), "forc": ("5418029354741441009", "🌿"),
+    "criz": ("5418360415115585014", "🚪"), "dert": ("5418208553661934373", "🛡"),
+    "nameless": ("5418153672569825653", "🫥"), "cat": ("5456557315920518340", "🐈‍⬛"),
+    "pumpkin": ("5429095157590926193", "🎃"),
 }
+
+ITEM_KEYS_BAG = {"pancake", "wand", "ring", "totem_im", "book", "antidote", "cat", "pumpkin"}
+ITEM_WEIGHT = {"antidote": 1, "pancake": 1, "wand": 1, "book": 2, "ring": 2, "totem_im": 3,
+               "pumpkin": 3, "cat": 4}
 
 
 def ce(name):
@@ -142,7 +150,7 @@ def ubtn(text, url, icon=None):
 
 
 def kb(*rows):
-    return InlineKeyboardMarkup(inline_keyboard=[list(x) for x in rows])
+    return InlineKeyboardMarkup(inline_keyboard=[list(x) for x in rows if x])
 
 
 def back_row(to):
@@ -156,9 +164,11 @@ con.execute("PRAGMA journal_mode=WAL")
 con.executescript("""
 CREATE TABLE IF NOT EXISTS users(
  id INTEGER PRIMARY KEY, username TEXT, full_name TEXT, nick TEXT, nick_l TEXT,
- banned INTEGER DEFAULT 0, warns INTEGER DEFAULT 0, active INTEGER DEFAULT 1, joined REAL DEFAULT 0);
+ banned INTEGER DEFAULT 0, warns INTEGER DEFAULT 0, active INTEGER DEFAULT 1, joined REAL DEFAULT 0,
+ bwins INTEGER DEFAULT 0, qwins INTEGER DEFAULT 0, dwins INTEGER DEFAULT 0, gwins INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, status TEXT, cfg TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, status TEXT, cfg TEXT,
+ created REAL, chat_id INTEGER DEFAULT 0, private INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ev_players(event_id INTEGER, user_id INTEGER, confirmed INTEGER DEFAULT 0, PRIMARY KEY(event_id,user_id));
 CREATE TABLE IF NOT EXISTS ev_msgs(event_id INTEGER, user_id INTEGER, msg_id INTEGER);
 CREATE INDEX IF NOT EXISTS i_evm ON ev_msgs(event_id);
@@ -166,18 +176,9 @@ CREATE TABLE IF NOT EXISTS broadcasts(id INTEGER PRIMARY KEY AUTOINCREMENT, ts R
 CREATE TABLE IF NOT EXISTS bc_msgs(bc_id INTEGER, user_id INTEGER, msg_id INTEGER);
 CREATE INDEX IF NOT EXISTS i_bcm ON bc_msgs(bc_id);
 CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY, title TEXT, seen REAL);
+CREATE TABLE IF NOT EXISTS seasons(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, start REAL, end REAL,
+ status TEXT DEFAULT 'active');
 """)
-# миграции для старых баз
-for _sql in ("ALTER TABLE users ADD COLUMN bwins INTEGER DEFAULT 0",
-             "ALTER TABLE users ADD COLUMN qwins INTEGER DEFAULT 0",
-             "ALTER TABLE users ADD COLUMN dwins INTEGER DEFAULT 0",
-             "ALTER TABLE users ADD COLUMN gwins INTEGER DEFAULT 0",
-             "ALTER TABLE events ADD COLUMN chat_id INTEGER DEFAULT 0",
-             "ALTER TABLE events ADD COLUMN private INTEGER DEFAULT 0"):
-    try:
-        con.execute(_sql)
-    except sqlite3.OperationalError:
-        pass
 
 
 def q(sql, *a):
@@ -216,6 +217,10 @@ def touch_chat(chat):
       "title=excluded.title, seen=excluded.seen", chat.id, chat.title or "", time.time())
 
 
+def active_season():
+    return one("SELECT * FROM seasons WHERE status='active' ORDER BY id DESC LIMIT 1")
+
+
 # ───────────────────────────── утилиты ─────────────────────────────
 def h(s):
     return html.escape(str(s if s is not None else ""), quote=False)
@@ -235,13 +240,8 @@ def fmt_t(s):
     return f"{hh:02d}:{mm:02d}:{ss:02d}" if hh else f"{mm:02d}:{ss:02d}"
 
 
-def fmt_dur(s):
-    s = int(s)
-    if s >= 3600 and s % 3600 == 0:
-        return f"{s // 3600} ч."
-    if s >= 60 and s % 60 == 0:
-        return f"{s // 60} мин."
-    return f"{s} сек."
+def fmt_dt(ts):
+    return datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M")
 
 
 def level_of(wins):
@@ -256,14 +256,17 @@ def uname(row):
 
 def ulink(uid):
     row = U(uid)
-    link = f"tg://openmessage?user_id={uid}"
-    return f'{uname(row)} (<a href="{link}">{uid}</a>)'
+    return f'{uname(row)} (<code>{uid}</code>)'
 
 
 def qnum(i):
     if i <= 9:
         return ce(f"q{i}")
     return ce("l10") if i == 10 else f"<b>{i}</b>"
+
+
+def rank_icon(lv):
+    return ce("l" + str(lv)) if lv >= 1 else ""
 
 
 # ───────────────────────────── отправка с лимитами ─────────────────────────────
@@ -319,12 +322,6 @@ async def send_chat(chat_id, text, markup=None):
     return await safe(bot.send_message, chat_id, text, reply_markup=markup, link_preview_options=NOPREV)
 
 
-async def send_emoji_then(uid, key, text, markup=None):
-    """Сначала отдельным сообщением идёт эмодзи, потом — текст."""
-    await send(uid, ce(key))
-    return await send(uid, text, markup)
-
-
 async def edit_p(uid, mid, text, markup=None):
     if not mid:
         return
@@ -351,9 +348,9 @@ async def is_chat_admin(chat_id, uid):
 NICKWAIT = {}   # uid -> (chat, msg_id, ts)
 MENU = {}       # uid -> {msg_id: ts}
 NEW = set()     # новые пользователи, ещё не нажавшие /start
-ASTATE = {}     # uid -> состояние ввода (админ-панель или мастер приватной игры)
+ASTATE = {}     # uid -> состояние ввода
 PANEL = {}      # uid -> (chat, msg_id)
-WIN = {}        # uid -> (event_id, until) подтверждение победителя
+WIN = {}        # uid -> (event_id, until)
 GAMES = {}      # eid -> состояние идущей игры
 ANN_COUNT = {}
 
@@ -380,35 +377,40 @@ def player_game(uid):
 
 
 def newp(name, un):
-    return dict(name=name, uname=un, alive=True, left=False, hp=3, maxhp=3,
-                buffs=set(), met=set(), wiz=False, score=0, ans=None, mid=None, pts=0,
-                last=None, key=False, doors_n=3, gold_bonus=0, dark=False, vision=False,
-                danger=None, shield=0, armor=False, dmg2=False, pick=None, doors=[],
-                mg=None, mg_mid=None, door_mid=None, deadline=0, bag=[])
+    return dict(name=name, uname=un, alive=True, left=False, hp=3, maxhp=3, ans=None, mid=None,
+                pts=0, score=0, last=None, keys=0, bag=[], doors_n=3, gold_bonus=0, dark=False,
+                vision=False, danger=None, shield=0, armor=False, dmg2=False, x2=False, doll_target=None,
+                dert=False, nameseen=False, watch=False, pick=None, doors=[], mg=None, mg_mid=None,
+                door_mid=None, deadline=0, mask="")
 
 
 # ───────────────────────────── тексты и меню ─────────────────────────────
 def main_text():
     return (f"{ce('brick')} <b>Главное меню Stenka</b>\n\n"
-            f"{ce('game')} Играйте в бойни, викторины и «Бесконечные двери», "
-            f"зарабатывайте победы и растите в уровнях.")
+            f"{ce('game')} Играйте в викторины и «Бесконечные двери», зарабатывайте победы и растите в уровнях.")
 
 
 def main_kb():
-    return kb([btn("Игры", "m:games", "game")],
+    return kb([btn("Игры", "m:games", "castle")],
               [btn("Приватная игра для чата", "m:priv", "lock")],
-              [btn("Лидеры", "m:lead", "lead")],
+              [btn("Лидеры", "m:lead", "board")],
               [btn("Уровень", "m:lvl", "crown")],
-              [btn("Игровой ник", "m:nick", "sword")])
+              [btn("Игровой ник", "m:nick", "user")])
 
 
 def games_text():
     return (f"{ce('game')} <b>Игры</b>\n\n"
-            f"{ce('sword')} <b>Великая бойня</b> — выживает один.\n"
             f"{ce('quiz')} <b>Викторина</b> — отвечайте быстрее всех.\n"
-            f"{ce('game')} <b>Бесконечные двери</b> — выбирайте двери и не потеряйте сердца.\n\n"
+            f"{ce('dkey')} <b>Бесконечные двери</b> — выбирайте двери и не потеряйте сердца.\n\n"
             f"{ce('info')} Публичные игры создаёт администрация. Чтобы играть, нужен игровой ник. "
-            f"Приватную игру для своего чата можно создать в главном меню.")
+            f"Приватную игру для своего чата создают администраторы в главном меню.")
+
+
+def season_line():
+    s = active_season()
+    if not s:
+        return "Сейчас сезон не идёт. Победы копятся, но лидерборд не сбрасывается."
+    return f"{ce('season')} Сезон: {s['name']} (до {fmt_dt(s['end'])})"
 
 
 def leaders_text():
@@ -418,9 +420,9 @@ def leaders_text():
             return "Пока нет победителей"
         return NL.join(f"{i}. {h(x['nick'] or x['full_name'])} — {x['w']} {pl(x['w'], 'победа', 'победы', 'побед')}"
                        for i, x in enumerate(rows, 1))
-    return (f"{ce('lead')} <b>Лидеры</b>\n\n{ce('allbuff')} <b>Великая бойня</b>\n{top('bwins')}\n\n"
+    return (f"{ce('board')} <b>Лидеры</b>\n{season_line()}\n\n"
             f"{ce('quiz')} <b>Викторина</b>\n{top('qwins')}\n\n"
-            f"{ce('game')} <b>Бесконечные двери</b>\n{top('dwins')}")
+            f"{ce('dkey')} <b>Бесконечные двери</b>\n{top('dwins')}")
 
 
 def lvl_text(wins):
@@ -430,14 +432,14 @@ def lvl_text(wins):
         nxt = f"До следующего уровня {need} {pl(need, 'победа', 'победы', 'побед')}"
     else:
         nxt = "Вы достигли максимального уровня"
-    return (f"{ce('crown')} <b>Мой уровень</b>\n\nТекущий уровень: {ce('l' + str(lv))}\n"
+    return (f"{ce('crown')} <b>Мой уровень</b>\n\nТекущий уровень: {rank_icon(lv) or '—'}\n"
             f"Побед в играх: {wins}\n{nxt}\n\n"
-            f"{ce('info')} Уровень растёт за победы в любых играх (публичных и приватных).")
+            f"{ce('info')} Уровень растёт за победы в любых играх. Сезонные победы обнуляются, уровень — нет.")
 
 
 def nick_text(row, note=None):
     cur = h(row["nick"]) if row["nick"] else "не задан"
-    t = (f"{ce('sword')} <b>Игровой ник</b>\n\nТекущий ник: <b>{cur}</b>\n\n"
+    t = (f"{ce('user')} <b>Игровой ник</b>\n\nТекущий ник: <b>{cur}</b>\n\n"
          f"{ce('info')} Ник используется в играх. Отправьте новый ник сообщением — до {NICK_MAX} символов.")
     if note:
         t += f"\n\n{note}"
@@ -459,10 +461,6 @@ async def show(cb, text, markup):
         if "not modified" in str(e):
             return
         await send(cb.message.chat.id, text, markup)
-
-
-def exit_kb(prefix="bt"):
-    return kb([btn("Выйти из игры", f"{prefix}:exit", "cross", "danger")])
 
 
 # ───────────────────────────── middleware ─────────────────────────────
@@ -498,16 +496,15 @@ class Gate(BaseMiddleware):
                 await send(u.id, f"{ce('cross')} Вы заблокированы в боте.")
             return
         g = player_game(u.id)
-        if g and g["type"] in ("battle", "doors") and not (adm and u.id in ASTATE):
+        if g and not (adm and u.id in ASTATE):
             d = (event.data or "") if is_cb else ""
-            allowed = is_cb and d.split(":")[0] in ("bt", "dr", "mg", "ev", "qz")
+            allowed = is_cb and d.split(":")[0] in ("dr", "mg", "use", "dl", "qz", "ev")
             if not allowed:
                 if is_cb:
                     await event.answer("Вы в игре", show_alert=False)
                 else:
-                    await send(u.id, f"{ce('sword')} Вы участвуете в игре «{GAME_NAME[g['type']]}». "
-                                     f"Меню сейчас недоступно.",
-                               exit_kb("bt" if g["type"] == "battle" else "dr"))
+                    await send(u.id, f"{ce('info')} Вы участвуете в игре «{GAME_NAME[g['type']]}». "
+                                     f"Меню сейчас недоступно.", kb([btn("Выйти из игры", "dr:x", "cross", "danger")]))
                 return
         return await handler(event, data)
 
@@ -526,7 +523,7 @@ async def cmd_start(m: Message, command: CommandObject):
     arg = (command.args or "").strip()
     if arg.startswith("cfg_"):  # мастер приватной игры из группы
         parts = arg.split("_")
-        if len(parts) == 3 and parts[1] in WIZ_TYPES and re.fullmatch(r"-?\d+", parts[2]):
+        if len(parts) == 3 and parts[1] in dict((t, 1) for t, _, _ in GAME_TYPES) and re.fullmatch(r"-?\d+", parts[2]):
             chat_id = int(parts[2])
             if not await is_chat_admin(chat_id, uid):
                 return await send(uid, f"{ce('cross')} Вы не администратор этого чата.")
@@ -539,7 +536,7 @@ async def cmd_start(m: Message, command: CommandObject):
         eid = int(arg[3:])
         ev = one("SELECT id, status FROM events WHERE id=?", eid)
         if not ev or ev["status"] != "registration":
-            await send(uid, f"{ce('info')} Сейчас нельзя вступить в событие.")
+            await send(uid, f"{ce('info')} Сейчас нельзя вступить в игру.")
         else:
             a = await send(uid, ann_text(eid), join_kb(eid))
             if a:
@@ -595,7 +592,7 @@ async def priv_chats_menu(cb):
             rows.append([btn(c["title"] or str(c["id"])[:30], f"pc:{c['id']}", "user")])
     if not rows:
         text = (f"{ce('lock')} Приватная игра создаётся для чата, где вы администратор и где есть бот.\n\n"
-                f"Добавьте бота в чат и напишите там /gameStenka, либо дождитесь, пока бот увидит ваш чат.")
+                f"Добавьте бота в чат и напишите там /gameStenka.")
     else:
         text = f"{ce('lock')} <b>Приватная игра</b>\n\nВыберите чат, где вы администратор:"
     await show(cb, text, kb(*rows, back_row("m:main")))
@@ -620,7 +617,6 @@ async def priv_pick_type(cb: CallbackQuery):
     if not await is_chat_admin(chat_id, uid):
         return await cb.answer("Вы не администратор этого чата", show_alert=True)
     await cb.answer()
-    PANEL[uid] = (cb.message.chat.id, cb.message.message_id)
     await start_private_wizard(uid, t, chat_id, (cb.message.chat.id, cb.message.message_id))
 
 
@@ -656,10 +652,6 @@ async def cmd_game_stenka(m: Message):
     await m.reply(f"{ce('game')} <b>Созыв игры в этом чате</b>\n\nВыберите игру. Настройка откроется в личке бота, "
                   f"после этого игру можно опубликовать здесь.",
                   reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
-
-
-async def get_nick_ok(uid):
-    return bool(U(uid) and U(uid)["nick"])
 
 
 # ───────────────────────────── ник ─────────────────────────────
@@ -699,15 +691,17 @@ STATUS_RU = {"draft": "черновик", "registration": "идёт регист
 
 def panel_text():
     n = one("SELECT COUNT(*) c, COALESCE(SUM(active),0) a FROM users")
-    return (f"🛠 <b>Админ-панель Stenka</b>\n\nПользователей: {n['c']} (активных: {n['a']})")
+    s = active_season()
+    se = f"{s['name']} (до {fmt_dt(s['end'])})" if s else "нет"
+    return f"🛠 <b>Админ-панель Stenka</b>\n\nПользователей: {n['c']} (активных: {n['a']})\nСезон: {se}"
 
 
 def panel_kb():
     return kb([btn("📢 Рассылка", "a:bc"), btn("↩️ Отозвать рассылку", "a:rv")],
               [btn("✉️ Написать пользователю", "a:dm"), btn("👤 Пользователь", "a:us")],
-              [btn("⚔️ Бойня", "a:ev:new:battle"), btn("❓ Викторина", "a:ev:new:quiz"),
-               btn("🚪 Двери", "a:ev:new:doors")],
-              [btn("📋 Все события", "a:ev")],
+              [btn("❓ Викторина", "a:ev:new:quiz", "quiz"), btn("Двери", "a:ev:new:doors", "dkey")],
+              [btn("📋 Все события", "a:ev:p:0")],
+              [btn("🏁 Сезон", "a:se")],
               [btn("💾 База данных", "a:db")],
               [btn("Закрыть", "a:x", "cross")])
 
@@ -746,7 +740,7 @@ def card(t):
     ban = x["banned"]
     lines = [f"👤 <b>{uname(x)}</b> (<code>{t}</code>)",
              f"Ник: {h(x['nick']) if x['nick'] else '—'}",
-             f"Уровень: {level_of(x['gwins'])} · Побед: бойни {x['bwins']}, викторины {x['qwins']}, двери {x['dwins']}",
+             f"Уровень: {level_of(x['gwins'])} · Побед всего: {x['gwins']}",
              f"Бан: {'да' if ban else 'нет'} · Предупреждений: {x['warns']}"]
     markup = kb(
         [btn("Разбанить" if ban else "⛔ Забанить навсегда", f"a:u:{'unban' if ban else 'ban'}:{t}")],
@@ -760,7 +754,7 @@ async def show_card(aid, t):
     await edit_panel(aid, text, markup)
 
 
-@r.message(F.chat.type == "private", Command_like := F.text.regexp(re.compile(r"^/panel")))
+@r.message(F.chat.type == "private", F.text.regexp(re.compile(r"^/panel")))
 async def cmd_panel(m: Message):
     aid = m.from_user.id
     if aid not in ADMINS:
@@ -770,7 +764,7 @@ async def cmd_panel(m: Message):
     PANEL[aid] = (s.chat.id, s.message_id)
 
 
-@r.message(F.chat.type == "private", F.text.regexp(re.compile(r"^/(battle|quiz|doors|events)\b")))
+@r.message(F.chat.type == "private", F.text.regexp(re.compile(r"^/(quiz|doors|events)\b")))
 async def cmd_event(m: Message):
     aid = m.from_user.id
     if aid not in ADMINS:
@@ -780,18 +774,19 @@ async def cmd_event(m: Message):
     s = await m.answer("⏳")
     PANEL[aid] = (s.chat.id, s.message_id)
     if cmd == "events":
-        await admin_event_cb(aid, ["a", "ev"])
+        await admin_event_cb(aid, ["a", "ev", "p", "0"])
     else:
-        await admin_event_cb(aid, ["a", "ev", "new", {"battle": "battle", "quiz": "quiz", "doors": "doors"}[cmd]])
+        await admin_event_cb(aid, ["a", "ev", "new", cmd])
 
 
 def export_db():
-    data = {"version": 2, "exported": time.time(),
+    data = {"version": 3, "exported": time.time(),
             "users": [dict(x) for x in allr("SELECT * FROM users")],
             "kv": {x["key"]: x["value"] for x in allr("SELECT * FROM kv")},
             "events": [dict(x) for x in allr("SELECT * FROM events")],
             "ev_players": [dict(x) for x in allr("SELECT * FROM ev_players")],
-            "chats": [dict(x) for x in allr("SELECT * FROM chats")]}
+            "chats": [dict(x) for x in allr("SELECT * FROM chats")],
+            "seasons": [dict(x) for x in allr("SELECT * FROM seasons")]}
     return json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
 
 
@@ -799,7 +794,7 @@ def import_db(raw):
     d = json.loads(raw.decode("utf-8"))
     con.execute("BEGIN")
     try:
-        for tbl in ("users", "events", "ev_players", "chats"):
+        for tbl in ("users", "events", "ev_players", "chats", "seasons"):
             cols = [c[1] for c in con.execute(f"PRAGMA table_info({tbl})")]
             for row in d.get(tbl, []):
                 ks = [k for k in row if k in cols]
@@ -814,19 +809,38 @@ def import_db(raw):
     return len(d.get("users", []))
 
 
-async def run_broadcast(aid, src_chat, src_mid):
+# ── рассылки ──
+BC = {}  # aid -> черновик рассылки (текст с сущностями или ссылка на медиа)
+
+
+def audience_ids(aud):
     ids = [x["id"] for x in allr("SELECT id FROM users WHERE active=1 AND banned=0")]
+    if aud == "not":
+        ev = one("SELECT id FROM events WHERE status IN ('registration','running') ORDER BY id DESC LIMIT 1")
+        if ev:
+            inside = {x["user_id"] for x in allr("SELECT user_id FROM ev_players WHERE event_id=?", ev["id"])}
+            ids = [u for u in ids if u not in inside]
+    return ids
+
+
+async def run_broadcast(aid, draft):
+    ids = audience_ids(draft["aud"])
     bid = q("INSERT INTO broadcasts(ts,admin,cnt) VALUES(?,?,?)", time.time(), aid, 0).lastrowid
     ok = 0
     for i in range(0, len(ids), 30):
-        res = await asyncio.gather(*[safe(bot.copy_message, u, src_chat, src_mid, _uid=u) for u in ids[i:i + 30]],
-                                   return_exceptions=True)
+        jobs = []
+        for u in ids[i:i + 30]:
+            if draft.get("text") is not None:
+                jobs.append(safe(bot.send_message, u, draft["text"], entities=draft["entities"],
+                                 link_preview_options=NOPREV, _uid=u))
+            else:
+                jobs.append(safe(bot.copy_message, u, draft["chat"], draft["mid"], _uid=u))
+        res = await asyncio.gather(*jobs, return_exceptions=True)
         for u, mm in zip(ids[i:i + 30], res):
             if mm and not isinstance(mm, Exception):
                 ok += 1
                 q("INSERT INTO bc_msgs VALUES(?,?,?)", bid, u, mm.message_id)
     q("UPDATE broadcasts SET cnt=? WHERE id=?", ok, bid)
-    await safe(bot.delete_message, src_chat, src_mid)
     await edit_panel(aid, f"✅ Рассылка #{bid} отправлена: {ok} из {len(ids)}.", kb(back_row("a:home")))
 
 
@@ -835,7 +849,7 @@ async def admin_cb(cb: CallbackQuery):
     aid = cb.from_user.id
     p = cb.data.split(":")
     sec = p[1]
-    if sec == "wz":  # мастер настройки: доступен и администратору, и мастеру приватной игры
+    if sec == "wz":  # мастер настройки: доступен администратору и мастеру приватной игры
         await cb.answer()
         return await wiz_cb(aid, p)
     if aid not in ADMINS:
@@ -850,12 +864,22 @@ async def admin_cb(cb: CallbackQuery):
         ASTATE.pop(aid, None)
         await safe(cb.message.delete)
     elif sec == "bc":
-        await ask(aid, "bc", "📢 <b>Рассылка</b>\n\nОтправьте сообщение (текст, фото, видео и т.д.) — оно уйдёт всем пользователям бота.")
+        await ask(aid, "bc", "📢 <b>Рассылка</b>\n\nОтправьте сообщение (текст с премиум-эмодзи, фото, видео и т.д.).")
+    elif sec == "bca":  # выбор аудитории
+        draft = BC.get(aid)
+        if not draft:
+            return await edit_panel(aid, "Черновик рассылки не найден.", kb(back_row("a:home")))
+        draft["aud"] = p[2]
+        n = len(audience_ids(draft["aud"]))
+        label = "всем пользователям" if draft["aud"] == "all" else "тем, кто не участвует в текущем событии"
+        await edit_panel(aid, f"📢 Отправить {label}: {n} получателям?",
+                         kb([btn("✅ Разослать", "a:bcgo", "check")], [btn("Отмена", "a:home", "back")]))
     elif sec == "bcgo":
-        st = ASTATE.pop(aid, None)
-        if st and st.get("kind") == "bc_ok":
+        draft = BC.pop(aid, None)
+        if draft:
+            ASTATE.pop(aid, None)
             await edit_panel(aid, "⏳ Рассылка идёт…")
-            asyncio.create_task(run_broadcast(aid, *st["src"]))
+            asyncio.create_task(run_broadcast(aid, draft))
     elif sec == "rv":
         rows = allr("SELECT * FROM broadcasts ORDER BY id DESC LIMIT 8")
         if not rows:
@@ -879,7 +903,7 @@ async def admin_cb(cb: CallbackQuery):
     elif sec == "us":
         await ask(aid, "us_t", "👤 <b>Пользователь</b>\n\nОтправьте @юзернейм или ID.")
     elif sec == "db":
-        await edit_panel(aid, "💾 <b>База данных</b>\n\nСохраняются настройки, победы, наказания и события.",
+        await edit_panel(aid, "💾 <b>База данных</b>\n\nСохраняются настройки, победы, наказания, события и сезоны.",
                          kb([btn("📤 Скачать .txt", "a:dbx")], [btn("📥 Импортировать .txt", "a:dbi")], back_row("a:home")))
     elif sec == "dbx":
         name = f"stenka_db_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
@@ -890,6 +914,8 @@ async def admin_cb(cb: CallbackQuery):
         await admin_user_cb(aid, p)
     elif sec == "ev":
         await admin_event_cb(aid, p)
+    elif sec == "se":
+        await admin_season_cb(aid, p)
 
 
 async def admin_user_cb(aid, p):
@@ -915,15 +941,50 @@ async def do_warn(uid, kind=None):
     await send(uid, f"{ce('info')} На вас поступило предупреждение. Соблюдайте правила игр.")
 
 
-# ───────────────────────────── события: мастер настройки ─────────────────────────────
-BATTLE_STEPS = [
-    dict(k="title", t="text", p="Название события (видно только администраторам)"),
-    dict(k="min_level", t="int", p="Минимальный уровень для участия (1–10)", d=1, lo=1, hi=10),
-    dict(k="max_players", t="int", p="Максимум участников. 0 — без лимита. При наборе лимита бойня стартует сразу", d=0, lo=0, hi=100000),
-    dict(k="wait_min", t="int", p="Через сколько минут после публикации старт. 0 — не по времени", d=10, lo=0, hi=10080),
-    dict(k="interval", t="int", p="Время между раундами, секунд (минимум 20, максимум 300)", d=20, lo=20, hi=300),
-    dict(k="cond", t="opt", p="Дополнительные условия (текст для участников)"),
-]
+# ── сезоны ──
+async def admin_season_cb(aid, p):
+    op = p[2] if len(p) > 2 else "home"
+    s = active_season()
+    if op == "home":
+        if s:
+            text = (f"🏁 <b>Сезон</b>\n\nСейчас идёт: {s['name']}\nНачало: {fmt_dt(s['start'])}\n"
+                    f"Конец: {fmt_dt(s['end'])}\n\nПо окончании срока лидерборд обнулится. Уровни не сбрасываются.")
+            rows = [[btn("✅ Завершить без обнуления", "a:se:fin", "check")],
+                    [btn("🗑 Удалить сезон", "a:se:del", "trash", "danger")]]
+        else:
+            text = ("🏁 <b>Сезон</b>\n\nСезон не идёт. Создайте сезон: лидерборд будет копить победы, "
+                    "а по окончании срока обнулится.")
+            rows = [[btn("➕ Создать сезон", "a:se:new", "crown")]]
+        await edit_panel(aid, text, kb(*rows, back_row("a:home")))
+    elif op == "new":
+        if s:
+            return await edit_panel(aid, "Сначала завершите или удалите текущий сезон.", kb(back_row("a:se")))
+        rows = [[btn(lbl, f"a:se:d:{d}")] for d, lbl in SEASON_DAYS]
+        await edit_panel(aid, "🏁 <b>Длительность сезона</b>", kb(*rows, back_row("a:se")))
+    elif op == "d":
+        days = int(p[3])
+        ASTATE[aid] = dict(kind="season_name", days=days)
+        await edit_panel(aid, "🏁 Отправьте название сезона. Можно использовать премиум-эмодзи.",
+                         kb([btn("Отмена", "a:se", "back")]))
+    elif op == "fin" and s:
+        q("UPDATE seasons SET status='finished', end=? WHERE id=?", time.time(), s["id"])
+        await edit_panel(aid, f"✅ Сезон «{s['name']}» завершён. Лидерборд не обнулён.", kb(back_row("a:home")))
+    elif op == "del" and s:
+        q("DELETE FROM seasons WHERE id=?", s["id"])
+        await edit_panel(aid, "🗑 Сезон удалён. Лидерборд не обнулён.", kb(back_row("a:home")))
+    else:
+        await admin_season_cb(aid, ["a", "se", "home"])
+
+
+def season_expire_check():
+    s = active_season()
+    if s and time.time() >= s["end"]:
+        q("UPDATE users SET qwins=0, dwins=0, bwins=0")
+        q("UPDATE seasons SET status='finished' WHERE id=?", s["id"])
+        asyncio.create_task(notify_admins(f"🏁 Сезон «{s['name']}» завершился. Лидерборд обнулён, уровни сохранены."))
+
+
+# ── мастер настройки (викторина, двери) ──
 QUIZ_STEPS = [
     dict(k="title", t="text", p="Название викторины (видно только администраторам)"),
     dict(k="min_level", t="int", p="Минимальный уровень для участия (1–10)", d=1, lo=1, hi=10),
@@ -940,28 +1001,24 @@ DOORS_STEPS = [
     dict(k="round", t="int", p="Время на выбор двери, секунд (от 5 до 25)", d=15, lo=5, hi=25),
     dict(k="cond", t="opt", p="Дополнительные условия (текст для участников)"),
 ]
-WIZ_TYPES = {"battle", "quiz", "doors"}
 LAB = {"title": "Название", "min_level": "Мин. уровень", "max_players": "Макс. участников",
-       "wait_min": "Старт через (мин)", "interval": "Пауза между раундами (сек)",
-       "qtime": "Время на вопрос (сек)", "round": "Время на ход (сек)", "cond": "Доп. условия"}
-STEPS = {"battle": BATTLE_STEPS, "quiz": QUIZ_STEPS, "doors": DOORS_STEPS}
+       "wait_min": "Старт через (мин)", "qtime": "Время на вопрос (сек)", "round": "Время на ход (сек)",
+       "cond": "Доп. условия"}
+STEPS = {"quiz": QUIZ_STEPS, "doors": DOORS_STEPS}
 
 
 def ev_card(eid):
     ev = one("SELECT * FROM events WHERE id=?", eid)
     if not ev:
-        return "Событие не найдено", kb(back_row("a:ev"))
+        return "Событие не найдено", kb(back_row("a:ev:p:0"))
     c = json.loads(ev["cfg"])
     cnt = one("SELECT COUNT(*) c FROM ev_players WHERE event_id=?", eid)["c"]
-    icon = {"battle": "⚔️", "quiz": "❓", "doors": "🚪"}[ev["type"]]
-    L = [f"{icon} {GAME_NAME[ev['type']]} #{eid} — <b>{h(c.get('title'))}</b>",
+    L = [f"{ce('quiz') if ev['type'] == 'quiz' else ce('dkey')} {GAME_NAME[ev['type']]} #{eid} — <b>{h(c.get('title'))}</b>",
          f"Статус: {STATUS_RU.get(ev['status'], ev['status'])} · Участников: {cnt}"
-         + (" · приватная (чат " + str(ev['chat_id']) + ")" if ev["private"] else ""),
+         + (f" · приватная (чат {ev['chat_id']})" if ev["private"] else ""),
          f"Мин. уровень: {c['min_level']} · Макс. участников: {c['max_players'] or '∞'}",
          f"Старт через: {str(c['wait_min']) + ' мин' if c['wait_min'] else 'не по времени'}"]
-    if ev["type"] == "battle":
-        L.append(f"Пауза между раундами: {c['interval']} сек")
-    elif ev["type"] == "quiz":
+    if ev["type"] == "quiz":
         L.append(f"Вопросов: {len(c.get('questions', []))} · Время на вопрос: {c['qtime']} сек")
     else:
         L.append(f"Время на ход: {c['round']} сек")
@@ -982,13 +1039,13 @@ def ev_card(eid):
     elif st == "registration":
         if not ev["private"]:
             rows += [[btn("📣 Доп. созыв", f"a:ev:re:{eid}")], [btn("▶️ Начать сейчас", f"a:ev:now:{eid}")]]
-        rows += [[btn("⛔ Отменить событие", f"a:ev:stop:{eid}")]]
+        rows += [[btn("⛔ Отменить", f"a:ev:stop:{eid}")]]
     elif st == "running":
         rows += [[btn("⛔ Остановить", f"a:ev:stop:{eid}")]]
     else:
         rows += [[btn("Удалить", f"a:ev:del:{eid}", "trash", "danger")]]
     rows.append([btn("🔄 Обновить", f"a:ev:o:{eid}")])
-    rows.append(back_row("a:ev"))
+    rows.append(back_row("a:ev:p:0"))
     return NL.join(L), kb(*rows)
 
 
@@ -999,13 +1056,22 @@ async def show_event(aid, eid):
 
 async def admin_event_cb(aid, p):
     op = p[2] if len(p) > 2 else None
-    if op is None:
+    if op == "p":  # список с листанием
+        page = int(p[3]) if len(p) > 3 else 0
         ASTATE.pop(aid, None)
-        rows = allr("SELECT * FROM events ORDER BY id DESC LIMIT 10")
+        total = one("SELECT COUNT(*) c FROM events")["c"]
+        pages = max(1, (total + PAGE - 1) // PAGE)
+        page = max(0, min(page, pages - 1))
+        rows = allr("SELECT * FROM events ORDER BY id DESC LIMIT ? OFFSET ?", PAGE, page * PAGE)
         btns = [[btn(f"#{x['id']} {json.loads(x['cfg']).get('title', '')[:20]} · {STATUS_RU.get(x['status'])}",
                      f"a:ev:o:{x['id']}")] for x in rows]
-        await edit_panel(aid, "📋 <b>События</b>", kb(*btns, [btn("⚔️", "a:ev:new:battle"), btn("❓", "a:ev:new:quiz"),
-                                                              btn("🚪", "a:ev:new:doors")], back_row("a:home")))
+        nav = []
+        if page > 0:
+            nav.append(btn("◀️ Назад", f"a:ev:p:{page - 1}"))
+        nav.append(btn(f"{page + 1}/{pages}", f"a:ev:p:{page}"))
+        if page < pages - 1:
+            nav.append(btn("Вперёд ▶️", f"a:ev:p:{page + 1}"))
+        await edit_panel(aid, f"📋 <b>События</b> (всего {total})", kb(*btns, nav, back_row("a:home")))
         return
     if op == "new":
         t = p[3]
@@ -1015,22 +1081,22 @@ async def admin_event_cb(aid, p):
     eid = int(p[3])
     ev = one("SELECT * FROM events WHERE id=?", eid)
     if not ev:
-        await edit_panel(aid, "Событие не найдено.", kb(back_row("a:ev")))
+        await edit_panel(aid, "Событие не найдено.", kb(back_row("a:ev:p:0")))
         return
     if op == "o":
         await show_event(aid, eid)
     elif op == "del":
         if ev["status"] in ("registration", "running"):
-            await edit_panel(aid, "Сначала остановите событие.", kb(back_row("a:ev")))
+            await edit_panel(aid, "Сначала остановите событие.", kb(back_row("a:ev:p:0")))
             return
         q("DELETE FROM events WHERE id=?", eid)
         q("DELETE FROM ev_players WHERE event_id=?", eid)
         q("DELETE FROM ev_msgs WHERE event_id=?", eid)
-        await edit_panel(aid, "🗑 Событие удалено.", kb(back_row("a:ev")))
+        await edit_panel(aid, "🗑 Событие удалено.", kb(back_row("a:ev:p:0")))
     elif op == "go":
         res = await launch_event(eid)
         if res:
-            await edit_panel(aid, res, kb(back_row("a:ev")))
+            await edit_panel(aid, res, kb(back_row("a:ev:p:0")))
         else:
             await show_event(aid, eid)
     elif op == "re":
@@ -1316,12 +1382,29 @@ async def admin_input(m: Message):
     if k == "wiz":
         await safe(m.delete)
         return await wiz_text(aid, txt)
+    if k == "season_name":
+        await safe(m.delete)
+        name = (m.html_text or "").strip()[:200]
+        if not name:
+            return await edit_panel(aid, "Название не может быть пустым.", kb([btn("Отмена", "a:se", "back")]))
+        now = time.time()
+        q("INSERT INTO seasons(name,start,end,status) VALUES(?,?,?,?)", name, now,
+          now + st["days"] * 86400, "active")
+        ASTATE.pop(aid, None)
+        return await edit_panel(aid, f"🏁 Сезон создан: {name}", kb(back_row("a:se")))
     if k == "bc":
-        n = one("SELECT COUNT(*) c FROM users WHERE active=1 AND banned=0")["c"]
-        ASTATE[aid] = dict(kind="bc_ok", src=(m.chat.id, m.message_id))
-        await edit_panel(aid, f"📢 Отправить это сообщение {n} пользователям?",
-                         kb([btn("✅ Разослать", "a:bcgo")], [btn("Отмена", "a:home", "back")]))
-        return
+        # черновик сохраняем с премиум-эмодзи: текст с сущностями или ссылка на медиа
+        if m.text:
+            BC[aid] = dict(text=m.text, entities=m.entities or None, aud="all")
+        else:
+            BC[aid] = dict(text=None, chat=m.chat.id, mid=m.message_id, aud="all")
+        ASTATE.pop(aid, None)
+        has_ev = one("SELECT 1 FROM events WHERE status IN ('registration','running')")
+        rows = [[btn("📢 Всем пользователям", "a:bca:all")]]
+        if has_ev:
+            rows.append([btn("🎯 Не участвующим в текущем событии", "a:bca:not")])
+        rows.append([btn("Отмена", "a:home", "back")])
+        return await edit_panel(aid, "📢 Кому отправить рассылку?", kb(*rows))
     if k == "import":
         if not m.document:
             await safe(m.delete)
@@ -1337,7 +1420,10 @@ async def admin_input(m: Message):
         await safe(m.delete)
         return
     if k == "dm_m":
-        c = await safe(bot.copy_message, st["t"], m.chat.id, m.message_id, _uid=st["t"])
+        if m.text:
+            c = await safe(bot.send_message, st["t"], m.text, entities=m.entities or None, _uid=st["t"])
+        else:
+            c = await safe(bot.copy_message, st["t"], m.chat.id, m.message_id, _uid=st["t"])
         ASTATE.pop(aid, None)
         await safe(m.delete)
         await edit_panel(aid, "✅ Сообщение отправлено." if c else "❌ Не удалось отправить.", kb(back_row("a:home")))
@@ -1372,16 +1458,12 @@ def ann_text(eid):
     c = json.loads(ev["cfg"])
     cnt = one("SELECT COUNT(*) c FROM ev_players WHERE event_id=?", eid)["c"]
     tail = f"Уже участников: {ce('user')} {cnt}"
-    where = "в этом чате" if ev["private"] else ""
-    if ev["type"] == "battle":
-        return (f"{ce('sword')} <b>Созыв на Великую бойню{' ' + where if where else ''}!</b>\n\n"
-                f"Чтобы принять участие, нажмите кнопку. Участвовать можно только с игровым ником.\n\n"
-                f"{ce('info')} Условия: {conds_text(c)}\n\n{tail}")
+    where = " в этом чате" if ev["private"] else ""
     if ev["type"] == "quiz":
-        return (f"{ce('quiz')} <b>Созыв на викторину{' ' + where if where else ''}!</b>\n\n"
+        return (f"{ce('quiz')} <b>Созыв на викторину{where}!</b>\n\n"
                 f"Чтобы принять участие, нажмите кнопку. Нужен игровой ник.\n\n"
                 f"{ce('info')} Условия: {conds_text(c)}\n\n{tail}")
-    return (f"{ce('game')} <b>Созыв на «Бесконечные двери»{' ' + where if where else ''}!</b>\n\n"
+    return (f"{ce('dkey')} <b>Созыв на «Бесконечные двери»{where}!</b>\n\n"
             f"Чтобы принять участие, нажмите кнопку. Нужен игровой ник.\n\n"
             f"{ce('info')} Условия: {conds_text(c)}\n\n{tail}")
 
@@ -1396,10 +1478,9 @@ def group_kb(eid):
 
 
 def busy_check(private, chat_id, eid=None):
-    """Нельзя запускать вторую публичную игру и вторую игру в одном чате."""
     if not private:
         if one("SELECT 1 FROM events WHERE status IN ('registration','running') AND private=0 AND id!=?", eid or 0):
-            return "Уже идёт публичное событие — сначала завершите его."
+            return "Уже идёт публичная игра — сначала завершите её."
     else:
         if one("SELECT 1 FROM events WHERE status IN ('registration','running') AND private=1 AND chat_id=? AND id!=?",
                chat_id, eid or 0):
@@ -1508,8 +1589,7 @@ async def ev_join(cb: CallbackQuery):
         return await cb.answer("Нужен игровой ник: откройте личку бота → Главное меню → Игровой ник", show_alert=True)
     if one("SELECT 1 FROM ev_players WHERE event_id=? AND user_id=?", eid, uid):
         return await cb.answer("Вы уже участвуете ✅", show_alert=True)
-    other = player_game(uid)
-    if other:
+    if player_game(uid):
         return await cb.answer("Вы уже участвуете в другой игре", show_alert=True)
     cnt = one("SELECT COUNT(*) c FROM ev_players WHERE event_id=?", eid)["c"]
     if c["max_players"] and cnt >= c["max_players"]:
@@ -1557,11 +1637,11 @@ async def start_event(eid, auto=False, manual=False):
     ids = [x["user_id"] for x in allr("SELECT user_id FROM ev_players WHERE event_id=?", eid)]
     need = 1 if ev["type"] == "quiz" else 2
     if len(ids) < need:
-        if auto:  # время вышло, а людей мало — переносим, а не отменяем
+        if auto:
             wait = max(5, int(c.get("wait_min") or 5))
             c["start_at"] = time.time() + wait * 60
             q("UPDATE events SET cfg=? WHERE id=?", json.dumps(c, ensure_ascii=False), eid)
-            msg = f"ℹ️ Участников меньше {need}, старт перенесён на {fmt_dur(wait * 60)}."
+            msg = f"ℹ️ Участников меньше {need}, старт перенесён на {wait} мин."
             if ev["private"]:
                 await send_chat(ev["chat_id"], msg)
             else:
@@ -1573,11 +1653,11 @@ async def start_event(eid, auto=False, manual=False):
     for u in ids:
         row = U(u)
         players[u] = newp(row["nick"] or "Игрок", uname(row))
-    g = dict(type=ev["type"], eid=eid, cfg=c, players=players, used=set(), chat=ev["chat_id"],
+    g = dict(type=ev["type"], eid=eid, cfg=c, players=players, chat=ev["chat_id"],
              private=bool(ev["private"]), task=None, phase="", logs={}, winner=None, turn=0)
     GAMES[eid] = g
     asyncio.create_task(close_ann(eid, f"{ce('info')} Регистрация закрыта."))
-    coro = {"battle": run_battle, "quiz": run_quiz, "doors": run_doors}[ev["type"]](g)
+    coro = run_quiz(g) if ev["type"] == "quiz" else run_doors(g)
     g["task"] = asyncio.create_task(run_wrapper(coro, eid))
     return None
 
@@ -1634,12 +1714,10 @@ def add_win(uid, gtype, public):
 
 
 async def confirm_winner(g, w):
-    """Победитель подтверждает, что он онлайн (только публичные игры)."""
     eid = g["eid"]
     if g["private"]:
         return
-    m = await send(w, f"{ce('win')} Ты выжил! Нажми кнопку, чтобы подтвердить, что ты онлайн. "
-                      f"Она действует 10 минут.",
+    m = await send(w, f"{ce('win')} Ты выжил! Нажми кнопку, чтобы подтвердить, что ты онлайн. Она действует 10 минут.",
                    kb([btn("Подтвердить", f"ev:ok:{eid}", "check", "success")]))
     WIN[w] = (eid, time.time() + 600)
     if m:
@@ -1665,782 +1743,6 @@ async def ev_ok(cb: CallbackQuery):
     await cb.answer("✅ Подтверждено!", show_alert=True)
     await safe(cb.message.edit_reply_markup, reply_markup=None)
     await notify_admins(f"{ce('check')} Победитель {ulink(uid)} подтвердил, что онлайн (событие #{w[0]}).")
-
-
-# ───────────────────────────── Великая бойня ─────────────────────────────
-BUFFS = {
-    "revival": ("b_rev", "Возрождение", "если вас убьют, вы сразу возродитесь", 10),
-    "bomb": ("b_bomb", "Бомба", "если вас убьют, вы убьёте того, кто вас убил", 20),
-    "blessing": ("b_bless", "Благословение", "в следующем бою вы точно выживете", 10),
-    "armor": ("b_armor", "Броня", "+10% к шансу победы, если вы остались 1 на 1 с противником", 15),
-}
-
-
-def roll_buffs(p, mult=1):
-    got = []
-    for k, (_, _, _, ch) in BUFFS.items():
-        if k in p["met"]:
-            continue
-        if random.random() * 100 < ch * mult:
-            p["met"].add(k)
-            p["buffs"].add(k)
-            got.append(k)
-    return got
-
-
-def buff_lines(keys):
-    return NL.join(f"{ce(BUFFS[k][0])} <b>Бафф: {BUFFS[k][1]}</b> — {BUFFS[k][2]}" for k in keys)
-
-
-async def run_battle(g):
-    P = g["players"]
-    c = g["cfg"]
-    iv = max(20, int(c["interval"]))
-    intro = (f"{ce('sword')} <b>Великая бойня началась!</b>\n\nУчастников: {ce('user')} {len(P)}\n\n"
-             f"Раунд проходит раз в {iv} сек. Выйти можно кнопкой ниже.")
-    await asyncio.gather(*[send(u, intro, exit_kb("bt")) for u in P], return_exceptions=True)
-    await asyncio.sleep(5)
-    while True:
-        if len(alive_ids(g)) <= 1:
-            break
-        await battle_round(g)
-        if len(alive_ids(g)) <= 1:
-            break
-        await asyncio.sleep(iv)
-    await finish_battle(g)
-
-
-async def battle_round(st):
-    P, used = st["players"], st["used"]
-    nm = lambda u: h(P[u]["name"])
-
-    def kill(u):
-        p = P[u]
-        p["alive"] = False
-        p["buffs"] = set()
-        p["met"] = set()
-
-    pool = [u for u, p in P.items() if not p["alive"] and not p["wiz"] and not p["left"]]
-    if pool and random.random() < 0.10:
-        u = random.choice(pool)
-        P[u]["alive"] = True
-        P[u]["wiz"] = True
-        await send(u, f"{ce('clover')} Похоже волшебник Кхгар возродил вас! Вы в игре", exit_kb("bt"))
-    alive = alive_ids(st)
-    n = len(alive)
-    evt = None
-    r_ = random.random() * 100
-    cum = 0
-    for name, ch in (("night", 20), ("double", 10), ("boss", 5), ("allbuff", 1), ("exec", 1)):
-        cum += ch
-        if r_ < cum:
-            evt = name
-            break
-    if (evt in used) or (evt == "boss" and n < 4) or (evt == "exec" and n < 3) or (evt == "double" and n < 2):
-        evt = None
-    if evt:
-        used.add(evt)
-    died, per, extra, head = {}, {}, {}, None
-    if evt == "night":
-        head = f"{ce('night')} Похоже наступила ночь. Никто вас не видит, вы тоже..."
-    elif evt == "double":
-        head = f"{ce('double')} <b>Мирная ночь 2×!</b> Если ты получил бафф — значит она помогла."
-        for u in alive:
-            got = roll_buffs(P[u], 2)
-            if got:
-                extra[u] = buff_lines(got)
-    elif evt == "allbuff":
-        head = f"{ce('allbuff')} Мирная ночь. Похоже каждый получил бафф, не так ли?"
-        for u in alive:
-            opts = [b for b in BUFFS if b not in P[u]["met"]]
-            if opts:
-                b = random.choice(opts)
-                P[u]["met"].add(b)
-                P[u]["buffs"].add(b)
-                extra[u] = buff_lines([b])
-    elif evt == "boss":
-        k = min(8, n)
-        k -= k % 2
-        grp = random.sample(alive, k)
-        t1, t2 = grp[:k // 2], grp[k // 2:]
-        surv = []
-        for team in (t1, t2):
-            bl = [u for u in team if "blessing" in P[u]["buffs"]]
-            if bl:
-                s_ = random.choice(bl)
-                P[s_]["buffs"].discard("blessing")
-                extra[s_] = f"{ce('b_bless')} Благословение спасло вас этой ночью"
-            else:
-                s_ = random.choice(team)
-            surv.append(s_)
-        dead = [u for u in grp if u not in surv]
-        for u in dead:
-            kill(u)
-            died[u] = f"{ce('grave')} Похоже вас убил Грагх. Вы выбыли из игры"
-        head = (f"{ce('boss')} <b>Настала ночь Грагха!</b> Бойня {k // 2}×{k // 2}.\n"
-                f"Погибли: {', '.join(nm(u) for u in dead)}\nВыжили: {', '.join(nm(u) for u in surv)}")
-    elif evt == "exec":
-        victims = []
-        for u in random.sample(alive, n // 2):
-            if "blessing" in P[u]["buffs"]:
-                P[u]["buffs"].discard("blessing")
-                extra[u] = f"{ce('b_bless')} Благословение спасло вас этой ночью"
-            else:
-                victims.append(u)
-        for u in victims:
-            kill(u)
-            died[u] = f"{ce('grave')} Ночь ужасов забрала вас. Вы выбыли из игры"
-        head = (f"{ce('exec')} <b>Ночь ужасов и кошмаров.</b> Половина участников умирает.\n"
-                f"Умерли: {', '.join(nm(u) for u in victims) or 'никто'}")
-    else:  # дуэль
-        a, b = random.sample(alive, 2)
-        pa, pb = P[a], P[b]
-        got = {a: roll_buffs(pa), b: roll_buffs(pb)}
-        ba = "blessing" in pa["buffs"] and "blessing" not in got[a]
-        bb = "blessing" in pb["buffs"] and "blessing" not in got[b]
-        if ba and not bb:
-            win = a
-        elif bb and not ba:
-            win = b
-        else:
-            pw = 0.5
-            if n == 2:
-                aa, ab = "armor" in pa["buffs"], "armor" in pb["buffs"]
-                if aa and not ab:
-                    pw = 0.6
-                elif ab and not aa:
-                    pw = 0.4
-            win = a if random.random() < pw else b
-        if ba:
-            pa["buffs"].discard("blessing")
-        if bb:
-            pb["buffs"].discard("blessing")
-        lose = b if win == a else a
-        revived = bomb = False
-        if "revival" in P[lose]["buffs"]:
-            P[lose]["buffs"].discard("revival")
-            revived = True
-        else:
-            had_bomb = "bomb" in P[lose]["buffs"]
-            kill(lose)
-            died[lose] = f"{ce('grave')} Похоже вас убил {nm(win)}. Вы выбыли из игры"
-            if had_bomb and n > 2:
-                bomb = True
-                kill(win)
-                died[win] = f"{ce('grave')} Похоже вас убил {nm(lose)}. Вы выбыли из игры"
-        if revived:
-            line = f"{ce('gun')} {nm(win)} ударил {nm(lose)}, но {nm(lose)} возродился {ce('b_rev')}"
-        else:
-            line = f"{ce('gun')} {nm(win)} убил {nm(lose)}"
-            if bomb:
-                line += f"\n{ce('b_bomb')} {nm(lose)} взорвал бомбу и забрал {nm(win)} с собой"
-        cnt = len(alive_ids(st))
-        head = f"{ce('circle')} <b>Вы выжили!</b>\n\n{line}\n\nОсталось игроков: {ce('user')} {cnt}"
-        if win in alive_ids(st) and not revived:
-            per[win] = (f"{ce('circle')} <b>Вы выжили!</b>\n\n{ce('kill')} Похоже ты убил {nm(lose)}! Так держать!"
-                        f"\n\nОсталось игроков: {ce('user')} {cnt}")
-        for u in (a, b):
-            if got[u] and P[u]["alive"]:
-                extra[u] = buff_lines(got[u])
-    jobs = []
-    for u in alive_ids(st):
-        t = per.get(u) or head
-        if extra.get(u):
-            t += NL * 2 + extra[u]
-        jobs.append(send(u, t, exit_kb("bt")))
-    for u, t in died.items():
-        jobs.append(send(u, t))
-    await asyncio.gather(*jobs, return_exceptions=True)
-
-
-async def finish_battle(g):
-    P, eid = g["players"], g["eid"]
-    alive = alive_ids(g)
-    q("UPDATE events SET status='finished' WHERE id=?", eid)
-    if not alive:
-        await publish_result(g, f"{ce('sword')} Великая бойня #{eid} завершилась без победителя.")
-        return
-    w = alive[0]
-    add_win(w, "battle", not g["private"])
-    wname = h(P[w]["name"])
-    done = f"{ce('sword')} <b>Великая бойня завершена!</b>\n\nПобедитель: {wname}"
-    await asyncio.gather(*[send(u, done) for u in P if u != w], return_exceptions=True)
-    await confirm_winner(g, w)
-    await publish_result(g, f"{ce('sword')} <b>Великая бойня завершена!</b>\n\nПобедитель: {wname}")
-
-
-@r.callback_query(F.data == "bt:exit")
-async def bt_exit(cb: CallbackQuery):
-    uid = cb.from_user.id
-    g = player_game(uid)
-    if g and g["type"] == "battle":
-        p = g["players"][uid]
-        p["alive"] = False
-        p["left"] = True
-        p["buffs"] = set()
-        await cb.answer("Вы вышли из бойни")
-        await safe(cb.message.edit_text, f"{ce('sword')} Вы вышли из Великой бойни. Нажмите /start, чтобы открыть меню.",
-                   reply_markup=None)
-    else:
-        await cb.answer("Вы не участвуете в бойне", show_alert=True)
-
-
-# ───────────────────────────── Бесконечные двери ─────────────────────────────
-DOOR_POOL = [("rat", 3), ("gas", 2), ("dark", 3), ("khark", 1), ("poison", 1), ("pancake", 1),
-             ("dbomb", 2), ("flower", 3), ("gift", 2), ("moon", 1), ("peacock", 2), ("seer", 2),
-             ("gnome", 2), ("scroll", 1), ("vision", 2), ("titan", 1), ("dice", 3), ("demon", 3),
-             ("death", 2), ("potion", 3), ("dmg2", 1), ("mines", 3), ("shield", 1), ("revenge", 1),
-             ("armor_d", 1)]
-GOLD_POOL = ["apple", "balm", "butterfly"]
-ROOM_SHARED = {"rat", "dbomb"}  # эти события задевают всю комнату
-
-
-def roll_result(p, dtype):
-    """Что за дверью. Золотая дверь открывается только с ключом (ключ тратится)."""
-    if dtype == "gold":
-        if p["key"]:
-            p["key"] = False
-            return "g_" + random.choice(GOLD_POOL)
-        return None
-    x = random.random() * 100
-    if x < 0.01:
-        return "instant"
-    if x < 0.02:
-        return "victory"
-    if x < 50:  # 50% — что-то произошло, 50% — пусто
-        keys, w = zip(*DOOR_POOL)
-        return random.choices(keys, w)[0]
-    return "empty"
-
-
-def roll_doors(p):
-    pg = 30 if p["dark"] else min(60, 10 + p["gold_bonus"])
-    p["dark"] = False
-    doors = ["gold" if random.random() * 100 < pg else "normal" for _ in range(p["doors_n"])]
-    p["danger"] = None
-    if p["vision"]:
-        p["vision"] = False
-        for i, d in enumerate(doors):
-            if d == "gold" and not p["key"]:
-                p["danger"] = i
-                break
-    return doors
-
-
-def make_rooms(alive):
-    """10% шанс, что игрок попадёт в комнату к другому игроку."""
-    rooms = {u: [u] for u in alive}
-    paired = set()
-    order = list(alive)
-    random.shuffle(order)
-    for u in order:
-        if u in paired or random.random() >= 0.10:
-            continue
-        others = [x for x in alive if x != u and x not in paired]
-        if not others:
-            continue
-        x = random.choice(others)
-        paired.update((u, x))
-        rooms[u] = [u, x]
-        rooms[x] = [u, x]
-    return rooms
-
-
-def hurt(g, u, n):
-    p = g["players"][u]
-    if not p["alive"] or n <= 0 or p["shield"] > 0:
-        return
-    dmg = n * (2 if p["dmg2"] else 1)
-    if p["armor"]:
-        dmg = max(0, dmg - 1)
-    p["hp"] -= dmg
-    if p["hp"] <= 0:
-        kill_player(g, u)
-
-
-def heal(g, u, n, cap=True):
-    p = g["players"][u]
-    if not p["alive"]:
-        return
-    p["hp"] = min(p["maxhp"], p["hp"] + n) if cap else p["hp"] + n
-
-
-def kill_player(g, u):
-    p = g["players"][u]
-    p["alive"] = False
-    p["hp"] = 0
-    log_add(g, u, f"{ce('grave')} Вы выбыли из игры")
-
-
-def log_add(g, u, text):
-    g["logs"].setdefault(u, []).append(text)
-
-
-def hearts(p):
-    return f"{ce('heart')} {max(0, p['hp'])}/{p['maxhp']}"
-
-
-def turn_text(p, n, left):
-    return (f"{ce('door')} <b>Ход #{n}</b>\n\n"
-            f"Выбери одну дверь снизу. Если ты не выберешь — потеряешь сердце.\n\n"
-            f"{ce('turn')} Осталось: <b>{fmt_t(left)}</b>\n"
-            f"Сердца: {hearts(p)}")
-
-
-def door_kb(eid, p):
-    row = []
-    for i, d in enumerate(p["doors"]):
-        icon = "gdoor" if d == "gold" else "door"
-        label = "🔴" if p.get("danger") == i else "\u2800"
-        row.append(btn(label, f"dr:{eid}:{i}", icon))
-    return kb(row)
-
-
-async def run_doors(g):
-    P, c, eid = g["players"], g["cfg"], g["eid"]
-    T = max(5, min(25, int(c.get("round") or 15)))
-    intro = (f"{ce('game')} <b>Бесконечные двери начались!</b>\n\n"
-             f"Игроков: {ce('user')} {len(P)}. По умолчанию у каждого {ce('heart')} 3 сердца. "
-             f"Выбирайте двери вовремя.")
-    await bcast(g, intro)
-    await asyncio.sleep(4)
-    n = 0
-    while True:
-        alive = alive_ids(g)
-        if len(alive) <= 1:
-            break
-        n += 1
-        g["turn"] = n
-        g["logs"] = {}
-        g["phase"] = "choose"
-        for u in alive:
-            P[u]["pick"] = None
-            P[u]["doors"] = roll_doors(P[u])
-            P[u]["mg"] = None
-        await asyncio.gather(*[door_send(g, u, n, T) for u in alive], return_exceptions=True)
-        deadline = time.time() + T
-        while time.time() < deadline:
-            pending = [u for u in alive if P[u]["alive"] and P[u]["pick"] is None]
-            if not pending:
-                break
-            await asyncio.sleep(min(3, max(0.1, deadline - time.time())))
-            await asyncio.gather(*[door_tick(g, u, n) for u in pending], return_exceptions=True)
-        g["phase"] = "resolve"
-        rooms = make_rooms(alive)
-        picked_items = {}
-        evk = {}
-        for u in alive:
-            p = P[u]
-            if not p["alive"]:
-                continue
-            if p["pick"] is None:
-                log_add(g, u, f"{ce('heart')} Вы не выбрали дверь и потеряли сердце")
-                hurt(g, u, 1)
-                await edit_p(u, p["door_mid"], f"{ce('cross')} Вы не успели выбрать дверь.", None)
-                continue
-            p["doors_used"] = True
-            key = roll_result(p, p["doors"][p["pick"]])
-            await edit_p(u, p["door_mid"], f"{ce('check')} Вы открыли дверь. Смотрите результат ниже.", None)
-            if key is None:
-                continue
-            if key in ("g_apple", "g_balm", "g_butterfly") or key in DOOR_KEYS_ITEMS:
-                picked_items[u] = key
-            evk[u] = key
-            apply_outcome(g, u, key, rooms, picked_items)
-        for u in alive:
-            p = P[u]
-            if not p["alive"] and u not in g["logs"]:
-                continue
-            lines = g["logs"].get(u) or [f"{ce('empty')} Ничего не произошло"]
-            hdr = f"{ce('heart')} Сердца: {hearts(p)}"
-            text = NL.join(lines) + f"\n\n{hdr}"
-            ek = evk.get(u)
-            if ek and ek != "empty":  # эмодзи только у события или предмета
-                await send(u, ce(ek[2:] if ek.startswith("g_") else ek))
-            await send(u, text)
-        # мини-игры идут в комнате
-        mg_players = [u for u in alive if P[u]["alive"] and P[u]["mg"]]
-        g["phase"] = "room"
-        await asyncio.gather(*[mg_send(g, u) for u in mg_players], return_exceptions=True)
-        await asyncio.sleep(ROOM_T)
-        for u in mg_players:
-            if P[u]["mg"] and not P[u]["mg"].get("done"):
-                await mg_default(g, u)
-        for u in alive_ids(g):
-            if P[u]["shield"] > 0:
-                P[u]["shield"] -= 1
-        if g.get("winner"):
-            break
-    await finish_doors(g)
-
-
-DOOR_KEYS_ITEMS = {"khark", "poison", "pancake", "flower", "gift", "gnome", "scroll", "titan", "seer",
-                   "dark", "vision", "dice", "demon", "death", "potion", "dmg2", "mines", "shield",
-                   "revenge", "armor_d", "rat", "gas", "dbomb", "moon", "peacock", "empty"}
-
-
-async def door_send(g, u, n, T):
-    p = g["players"][u]
-    p["deadline"] = time.time() + T
-    p["door_mid"] = None
-    m = await send(u, turn_text(p, n, T), door_kb(g["eid"], p))
-    if m:
-        p["door_mid"] = m.message_id
-
-
-async def door_tick(g, u, n):
-    p = g["players"][u]
-    left = p["deadline"] - time.time()
-    if left <= 0 or p["pick"] is not None:
-        return
-    await edit_p(u, p["door_mid"], turn_text(p, n, left), door_kb(g["eid"], p))
-
-
-@r.callback_query(F.data.startswith("dr:"))
-async def door_cb(cb: CallbackQuery):
-    parts = cb.data.split(":")
-    if parts[1] == "x":
-        return await door_exit(cb)
-    eid, idx = int(parts[1]), int(parts[2])
-    uid = cb.from_user.id
-    g = GAMES.get(eid)
-    if not g or g["type"] != "doors" or uid not in g["players"]:
-        return await cb.answer("Игра не активна", show_alert=True)
-    p = g["players"][uid]
-    if not p["alive"] or p["pick"] is not None or g.get("phase") != "choose":
-        return await cb.answer("Ход уже закрыт", show_alert=True)
-    if idx >= len(p["doors"]):
-        return await cb.answer()
-    if p["doors"][idx] == "gold" and not p["key"]:
-        await cb.answer("НЕТ КОЛЮЧА! ВЫБЕРИ ДРУГУЮ ДВЕРЬ ИЛИ ТЫ ПОТЕРЯЕШЬ СЕРДЦЕ", show_alert=True)
-        return
-    p["pick"] = idx
-    await cb.answer("Дверь выбрана")
-    await safe(cb.message.edit_text, f"{ce('check')} Вы выбрали дверь. Ждём остальных…", reply_markup=None)
-
-
-async def door_exit(cb: CallbackQuery):
-    uid = cb.from_user.id
-    g = player_game(uid)
-    if not g or g["type"] != "doors":
-        return await cb.answer("Вы не в игре", show_alert=True)
-    p = g["players"][uid]
-    p["alive"] = False
-    p["left"] = True
-    await cb.answer("Вы вышли из игры")
-    await safe(cb.message.edit_text, f"{ce('info')} Вы вышли из «Бесконечных дверей». Нажмите /start.", reply_markup=None)
-
-
-@r.callback_query(F.data == "dr:x")
-async def door_exit_cb(cb: CallbackQuery):
-    await door_exit(cb)
-
-
-def apply_outcome(g, u, key, rooms, picked_items):
-    P = g["players"]
-    p = P[u]
-    alive = alive_ids(g)
-    room = rooms.get(u, [u])
-    nm = lambda x: h(P[x]["name"])
-
-    if key.startswith("g_"):
-        item = key[2:]
-        if item == "apple":
-            P[u]["hp"] += 2
-            log_add(g, u, f"{ce('apple')} Золотое яблоко: +2 сердца (может превысить максимум)")
-        elif item == "balm":
-            heal(g, u, 1)
-            log_add(g, u, f"{ce('balm')} Бальзам: +1 сердце")
-        else:
-            others = [x for x in alive if x != u]
-            if others:
-                x = random.choice(others)
-                p["hp"], P[x]["hp"] = P[x]["hp"], p["hp"]
-                log_add(g, u, f"{ce('butterfly')} Кровавая бабочка: вы поменялись здоровьем с {nm(x)}")
-                log_add(g, x, f"{ce('butterfly')} Кровавая бабочка поменяла ваше здоровье")
-            else:
-                log_add(g, u, f"{ce('butterfly')} Кровавая бабочка улетела, никого не нашла")
-        return
-
-    if key == "empty":
-        if random.random() < 0.10:
-            p["key"] = True
-            log_add(g, u, f"{ce('empty')} Похоже за дверью пусто… но вы нашли ключ 🔑")
-        else:
-            log_add(g, u, f"{ce('empty')} Похоже за дверью пусто")
-    elif key == "instant":
-        log_add(g, u, f"{ce('instant')} Мгновенная смерть…")
-        kill_player(g, u)
-    elif key == "victory":
-        g["winner"] = u
-        log_add(g, u, f"{ce('victory')} Это победа! Ты выйграл.")
-    elif key == "rat":
-        for x in (room if True else [u]):
-            if x == u or x in room:
-                hurt(g, x, 1)
-                log_add(g, x, f"{ce('rat')} Крыса укусила вас: -1 сердце")
-    elif key == "gas":
-        for x in alive:
-            hurt(g, x, 2)
-            log_add(g, x, f"{ce('gas')} Ядовитый газ: -2 сердца")
-    elif key == "dbomb":
-        for x in room:
-            hurt(g, x, 2)
-            log_add(g, x, f"{ce('dbomb')} Комната обвалилась: -2 сердца")
-    elif key == "moon":
-        for x in alive:
-            hurt(g, x, 1)
-            log_add(g, x, f"{ce('moon')} Кровавая луна: -1 сердце")
-    elif key == "peacock":
-        for x in alive:
-            heal(g, x, 1)
-            log_add(g, x, f"{ce('peacock')} Великий павлин: +1 сердце")
-    elif key == "dark":
-        p["dark"] = True
-        log_add(g, u, f"{ce('dark')} Темнота. Следующая дверь будет случайной")
-    elif key == "khark":
-        extra = 1 if random.random() < 0.5 else 0
-        p["hp"] += 1 + extra
-        log_add(g, u, f"{ce('khark')} Зелье Кхарга: +{1 + extra} сердца (может превысить максимум)")
-    elif key == "poison":
-        target = u
-        others = [x for x in alive if x != u]
-        if others and random.random() < 0.5:
-            target = random.choice(others)
-        kill_player(g, target)
-        log_add(g, u, f"{ce('poison')} Яд подействовал на {nm(target)}")
-        if target != u:
-            log_add(g, target, f"{ce('poison')} Вас отравили ядом")
-    elif key == "pancake":
-        p["doors_n"] = 2
-        if p["hp"] < p["maxhp"]:
-            p["hp"] = p["maxhp"]
-        log_add(g, u, f"{ce('pancake')} Жирные блинчики: здоровье восстановлено, теперь 2 двери за ход")
-    elif key == "flower":
-        heal(g, u, 1)
-        log_add(g, u, f"{ce('flower')} Лечебный цветок: +1 сердце")
-    elif key == "gift":
-        p["gold_bonus"] = min(40, p["gold_bonus"] + 10)
-        log_add(g, u, f"{ce('gift')} Дар: золотые двери встречаются чаще")
-    elif key == "seer":
-        cands = [x for x in alive if x != u and picked_items.get(x) and picked_items[x] != "seer"]
-        if cands:
-            x = random.choice(cands)
-            copied = picked_items[x]
-            log_add(g, u, f"{ce('seer')} Всевидящее око: вы забрали находку {nm(x)}")
-            apply_outcome(g, u, copied, rooms, {})
-        else:
-            log_add(g, u, f"{ce('seer')} Всевидящее око: никто ничего не нашёл в этом ходу")
-    elif key == "gnome":
-        if random.random() < 0.5:
-            heal(g, u, 1, cap=False)
-            log_add(g, u, f"{ce('gnome')} Гном принял дар: бафф +1 сердце")
-        else:
-            hurt(g, u, 1)
-            log_add(g, u, f"{ce('gnome')} Гном принял дар: дебафф -1 сердце")
-    elif key == "scroll":
-        dead = [x for x in P if not P[x]["alive"] and not P[x]["left"]]
-        if dead:
-            x = random.choice(dead)
-            P[x]["alive"] = True
-            P[x]["hp"] = 1
-            log_add(g, u, f"{ce('scroll')} Перо и пергамент воскресили {nm(x)}")
-            log_add(g, x, f"{ce('scroll')} Вас воскресили! Вы снова в игре с 1 сердцем")
-        else:
-            log_add(g, u, f"{ce('scroll')} Перо и пергамент: воскрешать некого")
-    elif key == "vision":
-        p["vision"] = True
-        log_add(g, u, f"{ce('vision')} Зелье видений: опасная дверь подсветится в следующем ходу")
-    elif key == "titan":
-        p["maxhp"] = max(p["maxhp"], 4)
-        log_add(g, u, f"{ce('titan')} Здоровье титана: максимум сердец 4")
-    elif key == "dice":
-        p["mg"] = {"kind": "dice"}
-    elif key == "demon":
-        p["mg"] = {"kind": "demon", "code": "".join(random.choice("0123456789") for _ in range(3)),
-                   "buf": "", "t0": 0.0}
-    elif key == "death":
-        targets = random.sample(alive, min(3, len(alive)))
-        p["mg"] = {"kind": "death", "targets": targets}
-    elif key == "potion":
-        p["mg"] = {"kind": "potion"}
-    elif key == "dmg2":
-        p["dmg2"] = True
-        log_add(g, u, f"{ce('dmg2')} Получаемый урон ×2 до конца игры")
-    elif key == "mines":
-        p["mg"] = {"kind": "mines", "mine": random.randrange(9), "safe": 0, "opened": []}
-    elif key == "shield":
-        p["shield"] = 3
-        log_add(g, u, f"{ce('shield')} Щит героев: 3 комнаты без урона")
-    elif key == "revenge":
-        victims = random.sample(alive, len(alive) // 2)
-        for x in victims:
-            kill_player(g, x)
-        log_add(g, u, f"{ce('revenge')} Месть Кхарга: выбыли {len(victims)} игроков")
-    elif key == "armor_d":
-        p["armor"] = True
-        log_add(g, u, f"{ce('armor_d')} Урон уменьшен на 1 до конца игры")
-
-
-async def mg_send(g, u):
-    p = g["players"][u]
-    mg = p["mg"]
-    mg["t0"] = time.time()
-    text, markup = mg_ui(g, u)
-    m = await send(u, text, markup)
-    p["mg_mid"] = m.message_id if m else None
-
-
-def mg_ui(g, u):
-    p = g["players"][u]
-    mg = p["mg"]
-    eid = g["eid"]
-    k = mg["kind"]
-    if k == "dice":
-        rows = [[btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(1, 4)],
-                [btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(4, 7)]]
-        return (f"{ce('dice')} <b>Кубик.</b> Выберите число. Если выпадет оно — +1 сердце.", kb(*rows))
-    if k == "demon":
-        digits = [btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(10)]
-        rows = [digits[:5], digits[5:]]
-        return (f"{ce('demon')} <b>Бешеный демон.</b> Быстро наберите код: <code>{mg['code']}</code>\n"
-                f"Быстро (до 5 сек) — +1 сердце, медленно — -1 сердце.\nВведено: {mg['buf'] or '—'}", kb(*rows))
-    if k == "death":
-        rows = [[btn(P_name(g, t), f"mg:{eid}:{u}:{t}", "death")] for t in mg["targets"]]
-        return (f"{ce('death')} <b>Игра в смерть.</b> Выберите, кто умрёт. Если не выберете, умрёте сами.", kb(*rows))
-    if k == "potion":
-        return (f"{ce('potion')} <b>Странное зелье.</b> 50/50: +1 сердце или -1 сердце. "
-                f"Выпейте до конца раунда.", kb([btn("Выпить", f"mg:{eid}:{u}:p", "potion")]))
-    if k == "mines":
-        opened = set(mg["opened"])
-        rows = []
-        for r_ in range(3):
-            row = []
-            for c_ in range(3):
-                i = r_ * 3 + c_
-                label = "✅" if i in opened and i != mg["mine"] else ("💥" if i in opened else "⬜")
-                row.append(btn(label, f"mg:{eid}:{u}:{i}"))
-            rows.append(row)
-        return (f"{ce('mines')} <b>Багнутые мины.</b> Откройте 3 безопасные клетки: "
-                f"+1 к максимуму сердец или +1 сердце. Одна клетка — мина (-1 сердце).", kb(*rows))
-    return ("—", None)
-
-
-def P_name(g, uid):
-    return h(g["players"][uid]["name"])[:20]
-
-
-async def mg_done(g, u, text):
-    p = g["players"][u]
-    p["mg"]["done"] = True
-    await edit_p(u, p["mg_mid"], text, None)
-
-
-async def mg_default(g, u):
-    p = g["players"][u]
-    mg = p["mg"]
-    if mg["kind"] == "death" and p["alive"]:
-        kill_player(g, u)
-        await mg_done(g, u, f"{ce('death')} Вы не выбрали и умерли сами.")
-    else:
-        await mg_done(g, u, f"{ce('info')} Время вышло.")
-
-
-@r.callback_query(F.data.startswith("mg:"))
-async def mg_cb(cb: CallbackQuery):
-    _, eid, tu, act = cb.data.split(":", 3)
-    eid, tu, uid = int(eid), int(tu), cb.from_user.id
-    g = GAMES.get(eid)
-    if not g or g["type"] != "doors" or uid != tu or uid not in g["players"]:
-        return await cb.answer("Это не ваша мини-игра", show_alert=True)
-    p = g["players"][uid]
-    mg = p["mg"]
-    if not mg or mg.get("done") or not p["alive"]:
-        return await cb.answer("Уже недоступно", show_alert=True)
-    k = mg["kind"]
-    await cb.answer()
-    if k == "dice":
-        roll = random.randint(1, 6)
-        if int(act) == roll:
-            heal(g, uid, 1)
-            res = f"{ce('check')} Выпало {roll}. Вы угадали: +1 сердце"
-        else:
-            res = f"{ce('cross')} Выпало {roll}. Не угадали."
-        return await mg_done(g, uid, f"{ce('dice')} {res}\nСердца: {hearts(p)}")
-    if k == "demon":
-        if not act.isdigit() or len(mg["buf"]) >= 3:
-            return
-        mg["buf"] += act
-        if len(mg["buf"]) < 3:
-            text, markup = mg_ui(g, uid)
-            return await edit_p(uid, p["mg_mid"], text, markup)
-        elapsed = time.time() - mg["t0"]
-        if mg["buf"] == mg["code"]:
-            if elapsed <= 5:
-                heal(g, uid, 1)
-                res = f"{ce('check')} Быстро! +1 сердце"
-            else:
-                hurt(g, uid, 1)
-                res = f"{ce('cross')} Медленно: -1 сердце"
-        else:
-            hurt(g, uid, 1)
-            res = f"{ce('cross')} Неверный код: -1 сердце"
-        return await mg_done(g, uid, f"{ce('demon')} {res}\nСердца: {hearts(p)}")
-    if k == "death":
-        t = int(act)
-        if t not in alive_ids(g):
-            return
-        kill_player(g, t)
-        if t == uid:
-            res = f"{ce('death')} Вы выбрали смерть себя."
-        else:
-            res = f"{ce('death')} Вы выбрали {P_name(g, t)}. Жизнь {P_name(g, t)} оборвалась."
-            await send(t, f"{ce('death')} Вас выбрали в «Игре в смерть». Вы выбыли из игры.")
-        return await mg_done(g, uid, res)
-    if k == "potion":
-        if random.random() < 0.5:
-            heal(g, uid, 1)
-            res = f"{ce('check')} Зелье вылечило: +1 сердце"
-        else:
-            hurt(g, uid, 1)
-            res = f"{ce('cross')} Зелье навредило: -1 сердце"
-        return await mg_done(g, uid, f"{ce('potion')} {res}\nСердца: {hearts(p)}")
-    if k == "mines":
-        i = int(act)
-        if i in mg["opened"]:
-            return
-        mg["opened"].append(i)
-        if i == mg["mine"]:
-            hurt(g, uid, 1)
-            return await mg_done(g, uid, f"{ce('mines')} Мина! -1 сердце.\nСердца: {hearts(p)}")
-        mg["safe"] += 1
-        if mg["safe"] >= 3:
-            if p["hp"] < p["maxhp"]:
-                heal(g, uid, 1)
-                res = "+1 сердце"
-            else:
-                p["maxhp"] += 1
-                heal(g, uid, 1)
-                res = "+1 к максимуму сердец"
-            return await mg_done(g, uid, f"{ce('mines')} Вы прошли мины: {res}.\nСердца: {hearts(p)}")
-        text, markup = mg_ui(g, uid)
-        await edit_p(uid, p["mg_mid"], text, markup)
-
-
-async def finish_doors(g):
-    P, eid = g["players"], g["eid"]
-    alive = alive_ids(g)
-    q("UPDATE events SET status='finished' WHERE id=?", eid)
-    w = g.get("winner") or (alive[0] if len(alive) == 1 else None)
-    if w is None:
-        await publish_result(g, f"{ce('game')} «Бесконечные двери» #{eid} завершились без победителя.")
-        return
-    add_win(w, "doors", not g["private"])
-    wname = h(P[w]["name"])
-    done = f"{ce('game')} <b>Бесконечные двери завершены!</b>\n\nПобедитель: {wname}"
-    await asyncio.gather(*[send(u, done) for u in P if u != w], return_exceptions=True)
-    await confirm_winner(g, w)
-    await publish_result(g, done)
 
 
 # ───────────────────────────── Викторина ─────────────────────────────
@@ -2568,6 +1870,736 @@ async def quiz_answer(cb: CallbackQuery):
     await cb.answer("Ответ принят ✅")
 
 
+# ───────────────────────────── Бесконечные двери ─────────────────────────────
+# Пустая комната 30%, остальное 70% распределено по событиям и предметам.
+EMPTY_CHANCE = 30
+DOOR_POOL = [("rat", 3), ("gas", 2), ("dark", 3), ("potion", 3), ("dbomb", 2), ("moon", 1),
+             ("peacock", 2), ("seer", 2), ("gnome", 2), ("scroll", 1), ("vision", 2), ("titan", 1),
+             ("dice", 3), ("demon", 3), ("death", 2), ("mines", 3), ("dmg2", 1), ("shield", 1),
+             ("revenge", 1), ("armor_d", 1), ("khark", 1), ("poison", 1), ("flower", 3), ("gift", 2),
+             ("pancake", 2), ("wand", 2), ("doll", 2), ("ring", 1), ("totem_im", 1), ("book", 1),
+             ("cat", 1), ("pumpkin", 1), ("antidote", 1), ("vurd", 1), ("gunt", 1), ("varl", 1),
+             ("kirt", 1), ("ist", 1), ("forc", 1), ("criz", 1), ("dert", 1), ("nameless", 1)]
+GOLD_POOL = ["apple", "balm", "butterfly"]
+KEY_CHANCE = 25          # шанс найти ключ в пустой комнате, %
+ROOM_SHARED = {"rat", "dbomb"}
+MASKS = ["🐶", "🐱", "🦊", "🐸", "🐼", "🐵", "🦁", "🐯", "🐨", "🐰", "🐮", "🐷"]
+
+
+def roll_result(p, dtype):
+    if dtype == "gold":
+        if p["keys"] > 0:
+            p["keys"] -= 1
+            return "g_" + random.choice(GOLD_POOL)
+        return None
+    if random.random() * 100 < EMPTY_CHANCE:
+        return "empty"
+    x = random.random() * 100
+    if x < 0.01:
+        return "instant"
+    if x < 0.02:
+        return "victory"
+    keys, w = zip(*DOOR_POOL)
+    return random.choices(keys, w)[0]
+
+
+def roll_doors(p):
+    pg = 30 if p["dark"] else min(60, 10 + p["gold_bonus"])
+    p["dark"] = False
+    doors = ["gold" if random.random() * 100 < pg else "normal" for _ in range(p["doors_n"])]
+    p["danger"] = None
+    if p["vision"]:
+        p["vision"] = False
+        for i, d in enumerate(doors):
+            if d == "gold" and p["keys"] == 0:
+                p["danger"] = i
+                break
+    return doors
+
+
+def make_rooms(alive):
+    """10% шанс, что игрок окажется в комнате с другим игроком."""
+    rooms = {u: [u] for u in alive}
+    paired = set()
+    order = list(alive)
+    random.shuffle(order)
+    for u in order:
+        if u in paired or random.random() >= 0.10:
+            continue
+        others = [x for x in alive if x != u and x not in paired]
+        if not others:
+            continue
+        x = random.choice(others)
+        paired.update((u, x))
+        rooms[u] = [u, x]
+        rooms[x] = [u, x]
+    return rooms
+
+
+def log_add(g, u, text):
+    g["logs"].setdefault(u, []).append(text)
+
+
+def hearts(p):
+    n = max(0, p["hp"])
+    return ce("heart") * n + f" / {p['maxhp']}"
+
+
+def bag_line(p):
+    return " ".join(ce(k) for k in p["bag"]) if p["bag"] else "—"
+
+
+def status_block(p):
+    return (f"{hearts(p)}\n{ce('key')} - {p['keys']}\nУ вас: {bag_line(p)}")
+
+
+def die(g, u):
+    p = g["players"][u]
+    if not p["alive"]:
+        return
+    if "totem_im" in p["bag"]:
+        p["bag"].remove("totem_im")
+        p["hp"] = 2
+        log_add(g, u, f"{ce('totem_im')} Тотем бессмертия предотвратил смерть и вернул 2 сердца")
+        return
+    p["alive"] = False
+    p["hp"] = 0
+    log_add(g, u, f"{ce('cross')} Вы выбыли из игры. Возможно, вас кто-то возродит, не уходите!")
+    for x, pp in g["players"].items():  # книга мертвых
+        if pp["alive"] and "book" in pp["bag"]:
+            pp["bag"].remove("book")
+            item = random.choice(p["bag"]) if p["bag"] else random.choice(["pancake", "antidote"])
+            if p["bag"]:
+                p["bag"].remove(item)
+            pp["bag"].append(item)
+            log_add(g, x, f"{ce('book')} Книга мертвых принесла вам предмет из умершего игрока")
+            break
+
+
+def hurt(g, u, n):
+    p = g["players"][u]
+    if not p["alive"] or n <= 0 or p["shield"] > 0:
+        return
+    dmg = n * (2 if p["dmg2"] else 1)
+    if p["armor"] or "ring" in p["bag"]:
+        dmg = max(0, dmg - 1)
+    p["hp"] -= dmg
+    if p["hp"] <= 0:
+        die(g, u)
+
+
+def heal(g, u, n, cap=True):
+    p = g["players"][u]
+    if not p["alive"]:
+        return
+    if cap:
+        p["hp"] = max(p["hp"], min(p["maxhp"], p["hp"] + n))
+    else:
+        p["hp"] += n
+
+
+def kill_by(g, killer, victim):
+    """Убийство игроком. Дерт и чёрная кошка защищают от игроков."""
+    v = g["players"][victim]
+    if not v["alive"]:
+        return
+    if killer != victim and (v["dert"] or "cat" in v["bag"]):
+        log_add(g, killer, f"{ce('dert')} Цель защищена от игроков, удар не прошёл")
+        return
+    die(g, victim)
+    k = g["players"][killer]
+    if killer != victim and k["alive"] and "pumpkin" in k["bag"]:
+        k["hp"] = k["maxhp"]
+        log_add(g, killer, f"{ce('pumpkin')} Тотем тыква восстановил вам все сердца")
+
+
+def turn_text(g, p, n, left):
+    return (f"{ce('turn')} <b>Ход #{n}</b>\n\n"
+            f"Выбери одну дверь под сообщением. Если ты не выберешь — потеряешь сердце.\n\n"
+            f"Осталось: <b>{fmt_t(left)}</b>\n{status_block(p)}")
+
+
+def door_kb(eid, p):
+    row = []
+    for i, d in enumerate(p["doors"]):
+        icon = "gdoor" if d == "gold" else "door"
+        label = "🔴" if p.get("danger") == i else "\u2800"
+        row.append(btn(label, f"dr:{eid}:{i}", icon))
+    return kb(row)
+
+
+def use_kb(g, u):
+    p = g["players"][u]
+    eid = g["eid"]
+    rows = []
+    if "pancake" in p["bag"]:
+        rows.append([btn("Съесть блинчик (необязательно)", f"use:{eid}:{u}:pancake", "pancake")])
+    if "wand" in p["bag"]:
+        rows.append([btn("Использовать палочку (необязательно)", f"use:{eid}:{u}:wand", "wand")])
+    if p.get("doll_target") and g["players"].get(p["doll_target"], {}).get("x2"):
+        rows.append([btn("Отменить куклу", f"use:{eid}:{u}:dollc", "doll")])
+    if "book" in p["bag"]:
+        rows.append([btn("Отказаться от книги", f"use:{eid}:{u}:bookno", "book")])
+    return kb(*rows) if rows else None
+
+
+async def run_doors(g):
+    P, c, eid = g["players"], g["cfg"], g["eid"]
+    T = max(5, min(25, int(c.get("round") or 15)))
+    intro = (f"{ce('dkey')} <b>Бесконечные двери начались!</b>\n\n"
+             f"Игроков: {ce('user')} {len(P)}. По умолчанию у каждого {ce('heart')} 3 сердца. "
+             f"Выбирайте двери вовремя.")
+    await bcast(g, intro)
+    await asyncio.sleep(4)
+    n = 0
+    while True:
+        alive = alive_ids(g)
+        if len(alive) <= 1:
+            break
+        n += 1
+        g["turn"] = n
+        g["logs"] = {}
+        g["phase"] = "choose"
+        for u in alive:
+            P[u]["pick"] = None
+            P[u]["mg"] = None
+            P[u]["doors"] = [] if P[u]["watch"] else roll_doors(P[u])
+            if P[u]["watch"]:
+                P[u]["pick"] = "watch"
+        await asyncio.gather(*[door_send(g, u, n, T) for u in alive if P[u]["pick"] != "watch"],
+                             return_exceptions=True)
+        deadline = time.time() + T
+        while time.time() < deadline:
+            pending = [u for u in alive if P[u]["alive"] and P[u]["pick"] is None]
+            if not pending:
+                break
+            await asyncio.sleep(min(3, max(0.1, deadline - time.time())))
+            await asyncio.gather(*[door_tick(g, u, n) for u in pending], return_exceptions=True)
+        g["phase"] = "resolve"
+        rooms = make_rooms(alive)
+        picked_items = {}
+        evk = {}
+        for u in alive:
+            p = P[u]
+            if not p["alive"]:
+                continue
+            if p["pick"] == "watch":
+                p["watch"] = False
+                log_add(g, u, f"{ce('seer')} Вы смотрели, как ходят другие игроки")
+                continue
+            if p["pick"] is None:
+                log_add(g, u, f"{ce('heart')} Вы не выбрали дверь и потеряли сердце")
+                hurt(g, u, 1)
+                await edit_p(u, p["door_mid"], f"{ce('cross')} Вы не успели выбрать дверь.", None)
+                continue
+            key = roll_result(p, p["doors"][p["pick"]])
+            await edit_p(u, p["door_mid"], f"{ce('check')} Вы открыли дверь. Результат ниже.", None)
+            if key is None:
+                continue
+            if key in ("g_apple", "g_balm", "g_butterfly") or key not in ("empty", "instant", "victory"):
+                picked_items[u] = key
+            evk[u] = key
+            apply_outcome(g, u, key, rooms, picked_items)
+        g["phase"] = "room"
+        for u in alive:
+            p = P[u]
+            lines = g["logs"].get(u) or [f"Пусто"]
+            text = NL.join(lines) + "\n\n" + status_block(p)
+            ek = evk.get(u)
+            if ek and ek != "empty":
+                await send(u, ce(ek[2:] if ek.startswith("g_") else ek))
+            await send(u, text, use_kb(g, u) if p["alive"] else None)
+        mg_players = [u for u in alive if P[u]["alive"] and P[u]["mg"]]
+        await asyncio.gather(*[mg_send(g, u) for u in mg_players], return_exceptions=True)
+        await asyncio.sleep(ROOM_T)
+        for u in mg_players:
+            if P[u]["mg"] and not P[u]["mg"].get("done"):
+                await mg_default(g, u)
+        for u in alive_ids(g):
+            if P[u]["shield"] > 0:
+                P[u]["shield"] -= 1
+        if g.get("winner"):
+            break
+    await finish_doors(g)
+
+
+async def door_send(g, u, n, T):
+    p = g["players"][u]
+    p["deadline"] = time.time() + T
+    p["door_mid"] = None
+    m = await send(u, turn_text(g, p, n, T), door_kb(g["eid"], p))
+    if m:
+        p["door_mid"] = m.message_id
+
+
+async def door_tick(g, u, n):
+    p = g["players"][u]
+    left = p["deadline"] - time.time()
+    if left <= 0 or p["pick"] is not None:
+        return
+    await edit_p(u, p["door_mid"], turn_text(g, p, n, left), door_kb(g["eid"], p))
+
+
+@r.callback_query(F.data.startswith("dr:"))
+async def door_cb(cb: CallbackQuery):
+    parts = cb.data.split(":")
+    if parts[1] == "x":
+        return await door_exit(cb)
+    eid, idx = int(parts[1]), int(parts[2])
+    uid = cb.from_user.id
+    g = GAMES.get(eid)
+    if not g or g["type"] != "doors" or uid not in g["players"]:
+        return await cb.answer("Игра не активна", show_alert=True)
+    p = g["players"][uid]
+    if not p["alive"] or p["pick"] is not None or g.get("phase") != "choose":
+        return await cb.answer("Ход уже закрыт", show_alert=True)
+    if idx >= len(p["doors"]):
+        return await cb.answer()
+    if p["doors"][idx] == "gold" and p["keys"] <= 0:
+        await cb.answer("НЕТ КОЛЮЧА! ВЫБЕРИ ДРУГУЮ ДВЕРЬ ИЛИ ТЫ ПОТЕРЯЕШЬ СЕРДЦЕ", show_alert=True)
+        return
+    p["pick"] = idx
+    await cb.answer("Дверь выбрана")
+    await safe(cb.message.edit_text, f"{ce('check')} Вы выбрали дверь. Ждём остальных…", reply_markup=None)
+
+
+async def door_exit(cb: CallbackQuery):
+    uid = cb.from_user.id
+    g = player_game(uid)
+    if not g or g["type"] != "doors":
+        return await cb.answer("Вы не в игре", show_alert=True)
+    p = g["players"][uid]
+    p["alive"] = False
+    p["left"] = True
+    await cb.answer("Вы вышли из игры")
+    await safe(cb.message.edit_text, f"{ce('info')} Вы вышли из «Бесконечных дверей». Нажмите /start.", reply_markup=None)
+
+
+def apply_outcome(g, u, key, rooms, picked_items):
+    P = g["players"]
+    p = P[u]
+    alive = alive_ids(g)
+    room = rooms.get(u, [u])
+    nm = lambda x: h(P[x]["name"])
+    # таинственная кукла: следующее событие у цели ×2
+    m = 2 if (p["x2"] and key not in ("empty", "instant", "victory")) else 1
+    if m == 2:
+        p["x2"] = False
+
+    if key.startswith("g_"):
+        item = key[2:]
+        if item == "apple":
+            p["hp"] += 2
+            log_add(g, u, f"{ce('apple')} Золотое яблоко: +2 сердца (может превысить максимум)")
+        elif item == "balm":
+            heal(g, u, 1)
+            log_add(g, u, f"{ce('balm')} Бальзам: +1 сердце")
+        else:
+            others = [x for x in alive if x != u]
+            if others:
+                x = random.choice(others)
+                p["hp"], P[x]["hp"] = P[x]["hp"], p["hp"]
+                log_add(g, u, f"{ce('butterfly')} Кровавая бабочка: здоровье поменяно с {nm(x)}")
+                log_add(g, x, f"{ce('butterfly')} Кровавая бабочка поменяла ваше здоровье")
+            else:
+                log_add(g, u, f"{ce('butterfly')} Кровавая бабочка никого не нашла")
+        return
+
+    if key == "empty":
+        if random.random() * 100 < KEY_CHANCE:
+            p["keys"] += 1
+            log_add(g, u, "Похоже за дверью пусто… но вы нашли ключ")
+        else:
+            log_add(g, u, "Похоже за дверью пусто")
+    elif key == "instant":
+        log_add(g, u, f"{ce('instant')} Мгновенная смерть…")
+        die(g, u)
+    elif key == "victory":
+        g["winner"] = u
+        log_add(g, u, f"{ce('victory')} Это победа! Ты выйграл.")
+    elif key == "rat":
+        if "cat" in p["bag"] or "antidote" in p["bag"]:
+            log_add(g, u, f"{ce('rat')} Мышь пыталась укусить, но вас защищает талисман")
+        else:
+            for x in room:
+                hurt(g, x, 1 * m)
+                log_add(g, x, f"{ce('rat')} Крыса укусила: -{1 * m} сердце")
+    elif key == "gas":
+        for x in alive:
+            hurt(g, x, 2 * m)
+            log_add(g, x, f"{ce('gas')} Ядовитый газ: -{2 * m} сердца")
+    elif key == "dbomb":
+        for x in room:
+            hurt(g, x, 2 * m)
+            log_add(g, x, f"{ce('dbomb')} Комната обвалилась: -{2 * m} сердца")
+    elif key == "moon":
+        for x in alive:
+            hurt(g, x, 1 * m)
+            log_add(g, x, f"{ce('moon')} Кровавая луна: -{1 * m} сердце")
+    elif key == "peacock":
+        for x in alive:
+            heal(g, x, 1 * m)
+            log_add(g, x, f"{ce('peacock')} Великий павлин: +{1 * m} сердце")
+    elif key == "dark":
+        p["dark"] = True
+        log_add(g, u, f"{ce('dark')} Темнота. Следующая дверь будет случайной")
+    elif key == "khark":
+        extra = 1 if random.random() < 0.5 else 0
+        p["hp"] += (1 + extra) * m
+        log_add(g, u, f"{ce('khark')} Зелье Кхарга: +{(1 + extra) * m} сердца (может превысить максимум)")
+    elif key == "poison":
+        target = u
+        others = [x for x in alive if x != u]
+        if others and random.random() < 0.5:
+            target = random.choice(others)
+        kill_by(g, u, target)
+        log_add(g, u, f"{ce('poison')} Яд подействовал на {nm(target)}")
+    elif key == "pancake":
+        p["bag"].append("pancake")
+        log_add(g, u, f"{ce('pancake')} Жирные блинчики. Есть их необязательно — восстановят всё здоровье, "
+                      f"но потом вам будут попадаться только по 2 двери за ход")
+    elif key == "flower":
+        heal(g, u, 1 * m)
+        log_add(g, u, f"{ce('flower')} Лечебный цветок: +{1 * m} сердце")
+    elif key == "gift":
+        p["gold_bonus"] = min(40, p["gold_bonus"] + 10)
+        log_add(g, u, f"{ce('gift')} Дар: золотые двери будут встречаться чаще")
+    elif key == "seer":
+        p["watch"] = True
+        cands = [x for x in alive if x != u and picked_items.get(x) and picked_items[x] != "seer"]
+        if cands:
+            x = random.choice(cands)
+            log_add(g, u, f"{ce('seer')} Всевидящее око: вы получили находку {nm(x)}")
+            apply_outcome(g, u, picked_items[x], rooms, {})
+        else:
+            log_add(g, u, f"{ce('seer')} Всевидящее око: в следующем ходу вы просто смотрите, как ходят другие")
+    elif key == "gnome":
+        if random.random() < 0.5:
+            heal(g, u, 1 * m, cap=False)
+            log_add(g, u, f"{ce('gnome')} Гном принял дар: бафф +{1 * m} сердце")
+        else:
+            hurt(g, u, 1 * m)
+            log_add(g, u, f"{ce('gnome')} Гном принял дар: дебафф -{1 * m} сердце")
+    elif key == "scroll":
+        dead = [x for x in P if not P[x]["alive"] and not P[x]["left"]]
+        if dead:
+            x = random.choice(dead)
+            P[x]["alive"] = True
+            P[x]["hp"] = 1
+            log_add(g, u, f"{ce('scroll')} Перо и пергамент воскресили {nm(x)}")
+            log_add(g, x, f"{ce('scroll')} Вас воскресили! Вы снова в игре с 1 сердцем")
+        else:
+            log_add(g, u, f"{ce('scroll')} Перо и пергамент: воскрешать некого")
+    elif key == "vision":
+        p["vision"] = True
+        log_add(g, u, f"{ce('vision')} Зелье видений: опасная дверь подсветится в следующем ходу")
+    elif key == "titan":
+        p["maxhp"] = max(p["maxhp"], 4)
+        log_add(g, u, f"{ce('titan')} Здоровье титана: максимум сердец 4")
+    elif key == "dice":
+        p["mg"] = {"kind": "dice"}
+    elif key == "demon":
+        p["mg"] = {"kind": "demon", "code": "".join(random.choice("0123456789") for _ in range(3)), "buf": ""}
+    elif key == "death":
+        targets = random.sample(alive, min(3, len(alive)))
+        p["mg"] = {"kind": "death", "targets": targets}
+    elif key == "potion":
+        p["mg"] = {"kind": "potion"}
+    elif key == "dmg2":
+        p["dmg2"] = True
+        log_add(g, u, f"{ce('dmg2')} Получаемый урон ×2 до конца игры")
+    elif key == "mines":
+        p["mg"] = {"kind": "mines", "mine": random.randrange(9), "safe": 0, "opened": []}
+    elif key == "shield":
+        p["shield"] = 3
+        log_add(g, u, f"{ce('shield')} Щит героев: 3 комнаты без урона")
+    elif key == "revenge":
+        victims = random.sample(alive, len(alive) // 2)
+        for x in victims:
+            die(g, x)
+        log_add(g, u, f"{ce('revenge')} Месть Кхарга: выбыли {len(victims)} игроков")
+    elif key == "armor_d":
+        p["armor"] = True
+        log_add(g, u, f"{ce('armor_d')} Урон уменьшен на 1 до конца игры")
+    elif key in ("wand", "ring", "totem_im", "book", "antidote", "cat", "pumpkin"):
+        p["bag"].append(key)
+        note = {"wand": "Волшебная палочка. Использовать необязательно: заменит случайный предмет на самый слабый.",
+                "ring": "Паучий перстень. Негативные события наносят на 1 урон меньше.",
+                "totem_im": "Тотем бессмертия. Предотвратит следующую смерть и вернёт 2 сердца.",
+                "book": "Книга мертвых. Получит предмет из первого умершего игрока. От книги можно отказаться.",
+                "antidote": "Противоядие от мышей. Мышь не сможет вас убить весь игру.",
+                "cat": "Чёрная кошка. Мыши и игроки не смогут вас убить.",
+                "pumpkin": "Тотем тыква. При успешном убийстве врага восстанавливает все сердца."}[key]
+        log_add(g, u, f"{ce(key)} {note}")
+    elif key == "doll":
+        others = [x for x in alive if x != u]
+        if others:
+            t = random.choice(others)
+            P[t]["x2"] = True
+            p["doll_target"] = t
+            log_add(g, u, f"{ce('doll')} Таинственная кукла: у {nm(t)} следующее событие сработает ×2. Можно отменить")
+        else:
+            log_add(g, u, f"{ce('doll')} Таинственная кукла: соперников нет")
+    elif key == "vurd":
+        p["mg"] = {"kind": "guess", "secret": random.randint(1, 4), "penalty": 1, "name": "Вурдаал'г"}
+    elif key == "ist":
+        p["mg"] = {"kind": "guess", "secret": random.randint(1, 4), "penalty": 1, "name": "Истребитель Миров"}
+    elif key == "gunt":
+        p["mg"] = {"kind": "rps", "penalty": 2}
+    elif key == "varl":
+        heal(g, u, 99)
+        p["maxhp"] = max(p["maxhp"], 4)
+        log_add(g, u, f"{ce('varl')} Варлха Сияющая: полное восстановление и до 4 сердец")
+    elif key == "kirt":
+        hurt(g, u, 2 * m)
+        log_add(g, u, f"{ce('kirt')} Киртхоцк Опустошитель: -{2 * m} сердца")
+    elif key == "forc":
+        heal(g, u, 99)
+        p["maxhp"] = 5
+        log_add(g, u, f"{ce('forc')} Форц'ха: полное восстановление и максимум 5 сердец")
+    elif key == "criz":
+        p["doors_n"] = 4
+        log_add(g, u, f"{ce('criz')} Цриз: теперь вам попадаются по 4 двери за ход")
+    elif key == "dert":
+        p["dert"] = True
+        log_add(g, u, f"{ce('dert')} Дерт: другие игроки не смогут вас убить")
+    elif key == "nameless":
+        p["nameseen"] = True
+        log_add(g, u, f"{ce('nameless')} Безымянный: вы видите ники, когда вам предлагают кого-то убить")
+
+
+def use_pick_text(g, u):
+    return g["players"][u]
+
+
+async def mg_send(g, u):
+    p = g["players"][u]
+    text, markup = mg_ui(g, u)
+    m = await send(u, text, markup)
+    p["mg_mid"] = m.message_id if m else None
+
+
+def mg_ui(g, u):
+    p = g["players"][u]
+    mg = p["mg"]
+    eid = g["eid"]
+    k = mg["kind"]
+    if k == "dice":
+        rows = [[btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(1, 4)],
+                [btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(4, 7)]]
+        return (f"{ce('dice')} <b>Кубик.</b> Выберите число. Если выпадет оно — +1 сердце.", kb(*rows))
+    if k == "demon":
+        digits = [btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(10)]
+        return (f"{ce('demon')} <b>Бешеный демон.</b> Быстро наберите код: <code>{mg['code']}</code>\n"
+                f"Быстро (до 5 сек) — +1 сердце, медленно — -1 сердце.\nВведено: {mg['buf'] or '—'}",
+                kb(digits[:5], digits[5:]))
+    if k == "death":
+        rows = []
+        for t in mg["targets"]:
+            tp = g["players"][t]
+            label = h(tp["name"])[:20] if p["nameseen"] else tp["mask"]
+            rows.append([btn(label, f"mg:{eid}:{u}:{t}", None)])
+        return (f"{ce('death')} <b>Игра в смерть.</b> Выберите, кто умрёт. Если не выберете, умрёте сами.", kb(*rows))
+    if k == "potion":
+        return (f"{ce('potion')} <b>Странное зелье.</b> 50/50: +1 сердце или -1 сердце. Выпить необязательно.",
+                kb([btn("Выпить", f"mg:{eid}:{u}:p", "potion")]))
+    if k == "mines":
+        opened = set(mg["opened"])
+        rows = []
+        for r_ in range(3):
+            row = []
+            for c_ in range(3):
+                i = r_ * 3 + c_
+                label = "✅" if i in opened and i != mg["mine"] else ("💥" if i in opened else "⬜")
+                row.append(btn(label, f"mg:{eid}:{u}:{i}"))
+            rows.append(row)
+        return (f"{ce('mines')} <b>Багнутые мины.</b> Откройте 3 безопасные клетки: +1 к максимуму сердец или +1 сердце. "
+                f"Одна клетка — мина (-1 сердце). Участвовать необязательно.", kb(*rows))
+    if k == "guess":
+        return (f"{ce('vurd') if mg['name'] == 'Вурдаал\u2019г' else ce('ist')} <b>{mg['name']}</b> загадал число от 1 до 4. "
+                f"Угадайте. Если не угадаете — -{mg['penalty']} сердце.",
+                kb([btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(1, 5)]))
+    if k == "rps":
+        return (f"{ce('gunt')} <b>Гунтхан Разрушительница</b>. Сыграйте в камень, ножницы, бумагу. "
+                f"Если не победите — -2 сердца.",
+                kb([btn("Камень", f"mg:{eid}:{u}:r"), btn("Ножницы", f"mg:{eid}:{u}:s"), btn("Бумага", f"mg:{eid}:{u}:p")]))
+    return ("—", None)
+
+
+async def mg_done(g, u, text):
+    p = g["players"][u]
+    p["mg"]["done"] = True
+    await edit_p(u, p["mg_mid"], text, None)
+
+
+async def mg_default(g, u):
+    p = g["players"][u]
+    mg = p["mg"]
+    if mg["kind"] == "death" and p["alive"]:
+        die(g, u)
+        await mg_done(g, u, f"{ce('death')} Вы не выбрали и умерли сами.")
+    elif mg["kind"] == "guess":
+        hurt(g, u, mg["penalty"])
+        await mg_done(g, u, f"{ce('cross')} Время вышло. -{mg['penalty']} сердце. Сердца: {hearts(p)}")
+    elif mg["kind"] == "rps":
+        hurt(g, u, 2)
+        await mg_done(g, u, f"{ce('cross')} Время вышло. -2 сердца. Сердца: {hearts(p)}")
+    else:
+        await mg_done(g, u, f"{ce('info')} Время вышло.")
+
+
+@r.callback_query(F.data.startswith("mg:"))
+async def mg_cb(cb: CallbackQuery):
+    _, eid, tu, act = cb.data.split(":", 3)
+    eid, tu, uid = int(eid), int(tu), cb.from_user.id
+    g = GAMES.get(eid)
+    if not g or g["type"] != "doors" or uid != tu or uid not in g["players"]:
+        return await cb.answer("Это не ваша мини-игра", show_alert=True)
+    p = g["players"][uid]
+    mg = p["mg"]
+    if not mg or mg.get("done") or not p["alive"]:
+        return await cb.answer("Уже недоступно", show_alert=True)
+    k = mg["kind"]
+    await cb.answer()
+    if k == "dice":
+        roll = random.randint(1, 6)
+        if int(act) == roll:
+            heal(g, uid, 1)
+            res = f"{ce('check')} Выпало {roll}. Вы угадали: +1 сердце"
+        else:
+            res = f"{ce('cross')} Выпало {roll}. Не угадали."
+        return await mg_done(g, uid, f"{ce('dice')} {res}\n{status_block(p)}")
+    if k == "demon":
+        if not act.isdigit() or len(mg["buf"]) >= 3:
+            return
+        mg["buf"] += act
+        if len(mg["buf"]) < 3:
+            text, markup = mg_ui(g, uid)
+            return await edit_p(uid, p["mg_mid"], text, markup)
+        if mg["buf"] == mg["code"]:
+            if time.time() - mg["t0"] <= 5 if "t0" in mg else True:
+                heal(g, uid, 1)
+                res = f"{ce('check')} Быстро! +1 сердце"
+            else:
+                hurt(g, uid, 1)
+                res = f"{ce('cross')} Медленно: -1 сердце"
+        else:
+            hurt(g, uid, 1)
+            res = f"{ce('cross')} Неверный код: -1 сердце"
+        return await mg_done(g, uid, f"{ce('demon')} {res}\n{status_block(p)}")
+    if k == "death":
+        t = int(act)
+        if t not in alive_ids(g):
+            return
+        kill_by(g, uid, t)
+        if t == uid:
+            res = f"{ce('death')} Вы выбрали смерть себя."
+        else:
+            res = f"{ce('death')} Вы выбрали цель. Она выбыла из игры."
+            await send(t, f"{ce('death')} Вас выбрали в «Игре в смерть».")
+        return await mg_done(g, uid, res)
+    if k == "potion":
+        if random.random() < 0.5:
+            heal(g, uid, 1)
+            res = f"{ce('check')} Зелье вылечило: +1 сердце"
+        else:
+            hurt(g, uid, 1)
+            res = f"{ce('cross')} Зелье навредило: -1 сердце"
+        return await mg_done(g, uid, f"{ce('potion')} {res}\n{status_block(p)}")
+    if k == "mines":
+        i = int(act)
+        if i in mg["opened"]:
+            return
+        mg["opened"].append(i)
+        if i == mg["mine"]:
+            hurt(g, uid, 1)
+            return await mg_done(g, uid, f"{ce('mines')} Мина! -1 сердце.\n{status_block(p)}")
+        mg["safe"] += 1
+        if mg["safe"] >= 3:
+            if p["hp"] < p["maxhp"]:
+                heal(g, uid, 1)
+                res = "+1 сердце"
+            else:
+                p["maxhp"] += 1
+                heal(g, uid, 1)
+                res = "+1 к максимуму сердец"
+            return await mg_done(g, uid, f"{ce('mines')} Вы прошли мины: {res}.\n{status_block(p)}")
+        text, markup = mg_ui(g, uid)
+        await edit_p(uid, p["mg_mid"], text, markup)
+    if k == "guess":
+        ok = int(act) == mg["secret"]
+        if ok:
+            return await mg_done(g, uid, f"{ce('check')} Вы угадали число {mg['secret']}! Монстр побеждён.\n{status_block(p)}")
+        hurt(g, uid, mg["penalty"])
+        return await mg_done(g, uid, f"{ce('cross')} Не угадали, было {mg['secret']}. -{mg['penalty']} сердце.\n{status_block(p)}")
+    if k == "rps":
+        mine = act
+        bot_pick = random.choice(["r", "s", "p"])
+        beats = {"r": "s", "s": "p", "p": "r"}
+        names = {"r": "Камень", "s": "Ножницы", "p": "Бумага"}
+        if beats[mine] == bot_pick:
+            res = f"{ce('check')} Вы победили: {names[mine]} против {names[bot_pick]}."
+        else:
+            hurt(g, uid, mg["penalty"])
+            res = f"{ce('cross')} Не победили: {names[mine]} против {names[bot_pick]}. -{mg['penalty']} сердца."
+        return await mg_done(g, uid, f"{res}\n{status_block(p)}")
+
+
+@r.callback_query(F.data.startswith("use:"))
+async def use_cb(cb: CallbackQuery):
+    _, eid, tu, act = cb.data.split(":", 3)
+    eid, tu, uid = int(eid), int(tu), cb.from_user.id
+    g = GAMES.get(eid)
+    if not g or g["type"] != "doors" or uid != tu or uid not in g["players"]:
+        return await cb.answer("Недоступно", show_alert=True)
+    p = g["players"][uid]
+    if not p["alive"]:
+        return await cb.answer("Вы выбыли", show_alert=True)
+    if act == "pancake" and "pancake" in p["bag"]:
+        p["bag"].remove("pancake")
+        p["hp"] = p["maxhp"]
+        p["doors_n"] = 2
+        msg = f"{ce('pancake')} Вы съели блинчик: сердца полностью восстановлены, теперь по 2 двери."
+    elif act == "wand" and "wand" in p["bag"]:
+        p["bag"].remove("wand")
+        others = [x for x in p["bag"] if x != "wand"]
+        if others:
+            p["bag"].remove(random.choice(others))
+        p["bag"].append("antidote")  # самый слабый предмет в замену
+        msg = f"{ce('wand')} Палочка сработала: случайный предмет заменён на самый слабый."
+    elif act == "dollc" and p.get("doll_target"):
+        t = p["doll_target"]
+        if g["players"][t]["x2"]:
+            g["players"][t]["x2"] = False
+            msg = f"{ce('doll')} Кукла отменена."
+        else:
+            msg = f"{ce('info')} Кукла уже сработала."
+        p["doll_target"] = None
+    elif act == "bookno" and "book" in p["bag"]:
+        p["bag"].remove("book")
+        msg = f"{ce('book')} Вы отказались от книги."
+    else:
+        return await cb.answer("Уже использовано", show_alert=True)
+    await cb.answer()
+    await send(uid, msg + "\n\n" + status_block(p))
+
+
+async def finish_doors(g):
+    P, eid = g["players"], g["eid"]
+    alive = alive_ids(g)
+    q("UPDATE events SET status='finished' WHERE id=?", eid)
+    w = g.get("winner") or (alive[0] if len(alive) == 1 else None)
+    if w is None:
+        await publish_result(g, f"{ce('dkey')} «Бесконечные двери» #{eid} завершились без победителя.")
+        return
+    add_win(w, "doors", not g["private"])
+    wname = h(P[w]["name"])
+    done = f"{ce('dkey')} <b>Бесконечные двери завершены!</b>\n\nПобедитель: {wname}"
+    await asyncio.gather(*[send(u, done) for u in P if u != w], return_exceptions=True)
+    await confirm_winner(g, w)
+    await publish_result(g, done)
+
+
 # ───────────────────────────── планировщик ─────────────────────────────
 async def scheduler():
     last_clean = 0
@@ -2575,18 +2607,19 @@ async def scheduler():
         await asyncio.sleep(1)
         try:
             now = time.time()
-            for ev in allr("SELECT id, cfg FROM events WHERE status='registration'"):
+            season_expire_check()
+            for ev in allr("SELECT id, cfg, private FROM events WHERE status='registration'"):
                 c = json.loads(ev["cfg"])
                 if c.get("start_at") and now >= c["start_at"]:
                     res = await start_event(ev["id"], auto=True)
                     if res:
                         log.info("Старт события %s: %s", ev["id"], res)
-                elif ev["id"] not in ANN_COUNT or time.time() - ANN_COUNT.get(("t", ev["id"]), 0) > 10:
+                elif time.time() - ANN_COUNT.get(("t", ev["id"]), 0) > 10:
                     ANN_COUNT[("t", ev["id"])] = time.time()
                     cnt = one("SELECT COUNT(*) c FROM ev_players WHERE event_id=?", ev["id"])["c"]
                     if ANN_COUNT.get(ev["id"]) != cnt:
                         ANN_COUNT[ev["id"]] = cnt
-                        if one("SELECT private FROM events WHERE id=?", ev["id"])["private"]:
+                        if ev["private"]:
                             asyncio.create_task(update_group_ann(ev["id"]))
                         else:
                             asyncio.create_task(update_ann(ev["id"]))
@@ -2604,7 +2637,7 @@ async def scheduler():
 @r.message(F.chat.type == "private")
 async def on_message(m: Message):
     uid = m.from_user.id
-    if uid in ASTATE and (uid in ADMINS or ASTATE[uid].get("kind") == "wiz"):
+    if uid in ASTATE and (uid in ADMINS or ASTATE[uid].get("kind") in ("wiz", "season_name")):
         return await admin_input(m)
     if uid in NICKWAIT:
         if time.time() - NICKWAIT[uid][2] > NICK_TTL or not m.text:
@@ -2631,7 +2664,7 @@ async def main():
     global BOT_USERNAME
     me = await bot.get_me()
     BOT_USERNAME = me.username or ""
-    for ev in allr("SELECT id, private, chat_id FROM events WHERE status='running'"):
+    for ev in allr("SELECT id FROM events WHERE status='running'"):
         q("UPDATE events SET status='aborted' WHERE id=?", ev["id"])
         for x in allr("SELECT user_id FROM ev_players WHERE event_id=?", ev["id"]):
             await send(x["user_id"], f"{ce('info')} Игра прервана из-за перезапуска бота.")
