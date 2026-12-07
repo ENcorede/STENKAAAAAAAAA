@@ -29,7 +29,8 @@ from aiogram.exceptions import (TelegramAPIError, TelegramBadRequest,
                                 TelegramForbiddenError, TelegramRetryAfter)
 from aiogram.filters import CommandObject, CommandStart
 from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardButton,
-                           InlineKeyboardMarkup, LinkPreviewOptions, Message)
+                           InlineKeyboardMarkup, InlineQuery, InlineQueryResultArticle,
+                           InputTextMessageContent, LinkPreviewOptions, Message)
 
 # ───────────────────────────── конфиг ─────────────────────────────
 BOT_TOKEN = (os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
@@ -114,6 +115,7 @@ E = {
     "criz": ("5418360415115585014", "🚪"), "dert": ("5418208553661934373", "🛡"),
     "nameless": ("5418153672569825653", "🫥"), "cat": ("5456557315920518340", "🐈‍⬛"),
     "pumpkin": ("5429095157590926193", "🎃"),
+    "win": ("5463071033256848094", "🏆"),
 }
 
 ITEM_KEYS_BAG = {"pancake", "wand", "ring", "totem_im", "book", "antidote", "cat", "pumpkin"}
@@ -122,7 +124,7 @@ ITEM_WEIGHT = {"antidote": 1, "pancake": 1, "wand": 1, "book": 2, "ring": 2, "to
 
 
 def ce(name):
-    i, f = E[name]
+    i, f = E.get(name, (None, "•"))
     if not i:
         return f
     return f'<tg-emoji emoji-id="{i}">{f}</tg-emoji>'
@@ -1480,13 +1482,18 @@ def ann_text(eid):
             f"{ce('info')} Условия: {conds_text(c)}\n\n{tail}")
 
 
+def fwd_row(eid):
+    return [InlineKeyboardButton(text="🔁 Переслать", switch_inline_query=f"ev_{eid}")]
+
+
 def join_kb(eid):
-    return kb([btn("Участвовать", f"ev:j:{eid}", "up", "success")])
+    return kb([btn("Участвовать", f"ev:j:{eid}", "up", "success")], fwd_row(eid))
 
 
 def group_kb(eid):
     return kb([btn("Участвовать", f"ev:j:{eid}", "up", "success")],
-              [btn("▶️ Начать сейчас", f"ev:go:{eid}", None, "primary")])
+              [btn("▶️ Начать сейчас", f"ev:go:{eid}", None, "primary")],
+              fwd_row(eid))
 
 
 def busy_check(private, chat_id, eid=None):
@@ -1669,20 +1676,29 @@ async def start_event(eid, auto=False, manual=False):
              private=bool(ev["private"]), task=None, phase="", logs={}, winner=None, turn=0)
     GAMES[eid] = g
     asyncio.create_task(close_ann(eid, f"{ce('info')} Регистрация закрыта."))
-    coro = run_quiz(g) if ev["type"] == "quiz" else run_doors(g)
-    g["task"] = asyncio.create_task(run_wrapper(coro, eid))
+    runner = run_quiz if ev["type"] == "quiz" else run_doors
+    g["task"] = asyncio.create_task(run_wrapper(runner, g, eid))
     return None
 
 
-async def run_wrapper(coro, eid):
+async def run_wrapper(runner, g, eid):
+    """При ошибке игра продолжается с того же места. Аварийно останавливается только после 20 сбоев подряд."""
+    attempts = 0
     try:
-        await coro
-    except asyncio.CancelledError:
-        raise
-    except Exception:
-        log.exception("Игра упала")
-        await notify_admins(f"❌ Игра #{eid} аварийно остановлена (см. логи).")
-        q("UPDATE events SET status='aborted' WHERE id=?", eid)
+        while True:
+            try:
+                await runner(g)
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                attempts += 1
+                log.exception("Ошибка в игре #%s (попытка %s)", eid, attempts)
+                await notify_admins(f"⚠️ В игре #{eid} произошла ошибка (попытка {attempts}). Игра продолжается, см. логи.")
+                if attempts >= 20:
+                    q("UPDATE events SET status='aborted' WHERE id=?", eid)
+                    return
+                await asyncio.sleep(2)
     finally:
         GAMES.pop(eid, None)
 
@@ -1757,6 +1773,40 @@ async def ev_ok(cb: CallbackQuery):
     await notify_admins(f"{ce('check')} Победитель {ulink(uid)} подтвердил, что онлайн (событие #{w[0]}).")
 
 
+def invite_text(eid):
+    ev = one("SELECT * FROM events WHERE id=?", eid)
+    c = json.loads(ev["cfg"])
+    cnt = one("SELECT COUNT(*) c FROM ev_players WHERE event_id=?", eid)["c"]
+    kind = "Викторина" if ev["type"] == "quiz" else "Бесконечные двери"
+    icon = ce("quiz") if ev["type"] == "quiz" else ce("dkey")
+    return (f"{icon} <b>Приглашение: {kind}</b>\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"<b>{h(c.get('title'))}</b>\n\n"
+            f"{ce('info')} Условия: {conds_text(c)}\n"
+            f"{ce('user')} Участников: {cnt}\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"Нажмите «Участвовать», чтобы попасть в игру.")
+
+
+@r.inline_query(F.query.startswith("ev_"))
+async def inline_invite(iq: InlineQuery):
+    eid_s = iq.query[3:]
+    if not eid_s.isdigit():
+        return await iq.answer([], cache_time=1, is_personal=True)
+    eid = int(eid_s)
+    ev = one("SELECT status FROM events WHERE id=?", eid)
+    if not ev or ev["status"] != "registration":
+        return await iq.answer([], cache_time=1, is_personal=True)
+    res = InlineQueryResultArticle(
+        id=f"inv{eid}",
+        title="Пригласить в игру",
+        description="Отправить приглашение с кнопкой «Участвовать»",
+        input_message_content=InputTextMessageContent(
+            message_text=invite_text(eid), parse_mode=ParseMode.HTML, link_preview_options=NOPREV),
+        reply_markup=kb([InlineKeyboardButton(text="Участвовать", url=f"https://t.me/{BOT_USERNAME}?start=ev_{eid}")]))
+    await iq.answer([res], cache_time=1, is_personal=True)
+
+
 # ───────────────────────────── Викторина ─────────────────────────────
 def quiz_text(qq, qi, left=None, answered=False, result=None):
     t = (f"Вопрос {qnum(qi + 1)}\n\n<b>{h(qq['q'])}</b>\n\nВозможные ответы:\n\n"
@@ -1784,9 +1834,14 @@ async def run_quiz(g):
     T = c["qtime"]
     intro = (f"{ce('quiz')} <b>Викторина начинается!</b> Вопросов: {len(Q)}. "
              f"Чем быстрее верный ответ, тем больше очков.")
-    await asyncio.gather(*[send(u, intro) for u in P], return_exceptions=True)
-    await asyncio.sleep(4)
+    if not g.get("started"):
+        g["started"] = True
+        await asyncio.gather(*[send(u, intro) for u in P], return_exceptions=True)
+        await asyncio.sleep(4)
     for qi, qq in enumerate(Q):
+        if qi < g.get("next_q", 0):
+            continue
+        g["next_q"] = qi + 1
         for p in P.values():
             p["ans"] = None
             p["pts"] = 0
@@ -2061,8 +2116,10 @@ async def run_doors(g):
     intro = (f"{ce('dkey')} <b>Бесконечные двери начались!</b>\n\n"
              f"Игроков: {ce('user')} {len(P)}. По умолчанию у каждого {ce('heart')} 3 сердца. "
              f"Выбирайте двери вовремя.")
-    await bcast(g, intro)
-    await asyncio.sleep(4)
+    if not g.get("started"):
+        g["started"] = True
+        await bcast(g, intro)
+        await asyncio.sleep(4)
     n = 0
     while True:
         alive = alive_ids(g)
