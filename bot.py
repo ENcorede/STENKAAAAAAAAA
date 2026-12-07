@@ -480,23 +480,11 @@ def nick_kb(row):
 
 
 async def show(cb, text, markup, screen=None):
-    img = photo_src(screen)
-    has_photo = bool(cb.message.photo)
-    try:
-        if img is not None and has_photo:
-            await cb.message.edit_media(InputMediaPhoto(media=img, caption=text, parse_mode=ParseMode.HTML),
-                                        reply_markup=markup)
-            return
-        if img is None and not has_photo:
-            await cb.message.edit_text(text, reply_markup=markup, link_preview_options=NOPREV)
-            return
-    except TelegramBadRequest as e:
-        if "not modified" in str(e):
-            return
-    m = await send_screen(cb.message.chat.id, screen, text, markup)
-    if m:
-        menu_touch(cb.from_user.id, m.message_id)
-    await safe(cb.message.delete)
+    uid = cb.from_user.id
+    old = (cb.message.message_id, bool(cb.message.photo))
+    mid = await put_screen(uid, screen, text, markup, old)
+    if mid:
+        menu_touch(uid, mid)
 
 
 # ───────────────────────────── middleware ─────────────────────────────
@@ -564,9 +552,9 @@ async def cmd_start(m: Message, command: CommandObject):
             if not await is_chat_admin(chat_id, uid):
                 return await send(uid, f"{ce('cross')} Вы не администратор этого чата.")
             return await start_private_wizard(uid, parts[1], chat_id, None)
-    s = await send_screen(uid, "menu", main_text(), main_kb())
+    s = await put_screen(uid, "menu", main_text(), main_kb(), LAST_MENU.get(uid))
     if s:
-        menu_touch(uid, s.message_id)
+        menu_touch(uid, s)
     if arg.startswith("ev_") and arg[3:].isdigit():
         NEW.discard(uid)
         eid = int(arg[3:])
@@ -1647,6 +1635,39 @@ async def send_screen(chat_id, key, text, markup=None):
         return await send(chat_id, text, markup)
     remember_photo(key, m)
     return m
+
+
+LAST_MENU = {}  # uid -> (message_id, есть_ли_картинка) — текущее меню пользователя
+
+
+async def put_screen(uid, key, text, markup=None, old=None):
+    """Показывает экран в том же сообщении, если тип совпадает (текст/картинка).
+    Иначе шлёт новое и удаляет старое — Telegram не умеет превращать текст в фото."""
+    img = photo_src(key)
+    if old:
+        mid, had_img = old
+        if (img is not None) == had_img:
+            try:
+                if img is not None:
+                    await bot.edit_message_media(
+                        InputMediaPhoto(media=img, caption=text, parse_mode=ParseMode.HTML),
+                        chat_id=uid, message_id=mid, reply_markup=markup)
+                else:
+                    await bot.edit_message_text(text, chat_id=uid, message_id=mid, reply_markup=markup,
+                                                link_preview_options=NOPREV)
+                LAST_MENU[uid] = (mid, had_img)
+                return mid
+            except TelegramBadRequest as e:
+                if "not modified" in str(e):
+                    LAST_MENU[uid] = (mid, had_img)
+                    return mid
+    m = await send_screen(uid, key, text, markup)
+    if m is None:
+        return None
+    LAST_MENU[uid] = (m.message_id, img is not None)
+    if old:
+        await safe(bot.delete_message, uid, old[0])
+    return m.message_id
 
 
 def ann_key(eid):
