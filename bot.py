@@ -181,6 +181,18 @@ CREATE TABLE IF NOT EXISTS seasons(id INTEGER PRIMARY KEY AUTOINCREMENT, name TE
 """)
 
 
+for _sql in ("ALTER TABLE users ADD COLUMN bwins INTEGER DEFAULT 0",
+             "ALTER TABLE users ADD COLUMN qwins INTEGER DEFAULT 0",
+             "ALTER TABLE users ADD COLUMN dwins INTEGER DEFAULT 0",
+             "ALTER TABLE users ADD COLUMN gwins INTEGER DEFAULT 0",
+             "ALTER TABLE events ADD COLUMN chat_id INTEGER DEFAULT 0",
+             "ALTER TABLE events ADD COLUMN private INTEGER DEFAULT 0"):
+    try:
+        con.execute(_sql)
+    except sqlite3.OperationalError:
+        pass
+
+
 def q(sql, *a):
     return con.execute(sql, a)
 
@@ -2341,7 +2353,7 @@ def apply_outcome(g, u, key, rooms, picked_items):
         else:
             log_add(g, u, f"{ce('doll')} Таинственная кукла: соперников нет")
     elif key == "vurd":
-        p["mg"] = {"kind": "guess", "secret": random.randint(1, 4), "penalty": 1, "name": "Вурдаал'г"}
+        p["mg"] = {"kind": "guess", "secret": random.randint(1, 4), "penalty": 1, "name": "Вурдаал'г", "icon": "vurd"}
     elif key == "ist":
         p["mg"] = {"kind": "guess", "secret": random.randint(1, 4), "penalty": 1, "name": "Истребитель Миров"}
     elif key == "gunt":
@@ -2374,6 +2386,7 @@ def use_pick_text(g, u):
 
 async def mg_send(g, u):
     p = g["players"][u]
+    p["mg"]["t0"] = time.time()
     text, markup = mg_ui(g, u)
     m = await send(u, text, markup)
     p["mg_mid"] = m.message_id if m else None
@@ -2416,7 +2429,7 @@ def mg_ui(g, u):
         return (f"{ce('mines')} <b>Багнутые мины.</b> Откройте 3 безопасные клетки: +1 к максимуму сердец или +1 сердце. "
                 f"Одна клетка — мина (-1 сердце). Участвовать необязательно.", kb(*rows))
     if k == "guess":
-        return (f"{ce('vurd') if mg['name'] == 'Вурдаал\u2019г' else ce('ist')} <b>{mg['name']}</b> загадал число от 1 до 4. "
+        return (f"{ce(mg.get('icon', 'ist'))} <b>{mg['name']}</b> загадал число от 1 до 4. "
                 f"Угадайте. Если не угадаете — -{mg['penalty']} сердце.",
                 kb([btn(str(i), f"mg:{eid}:{u}:{i}") for i in range(1, 5)]))
     if k == "rps":
@@ -2477,7 +2490,7 @@ async def mg_cb(cb: CallbackQuery):
             text, markup = mg_ui(g, uid)
             return await edit_p(uid, p["mg_mid"], text, markup)
         if mg["buf"] == mg["code"]:
-            if time.time() - mg["t0"] <= 5 if "t0" in mg else True:
+            if time.time() - mg.get("t0", time.time()) <= 5:
                 heal(g, uid, 1)
                 res = f"{ce('check')} Быстро! +1 сердце"
             else:
